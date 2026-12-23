@@ -1,0 +1,599 @@
+import React, { useEffect, useState } from "react";
+import {
+  Edit3,
+  Mail,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
+import type { Account, MailboxMode, MailMessage } from "../../server/types";
+import {
+  apiFetch,
+  formatLocalDateTimeInput,
+  fromDateTimeInput,
+  nowDateTimeMinute,
+} from "../api";
+import { CopyChip } from "../components/CopyChip";
+
+interface AccountsPageProps {
+  refreshKey: number;
+  onChanged: () => void;
+  onToast: (msg: string) => void;
+}
+
+export const AccountsPage: React.FC<AccountsPageProps> = ({
+  refreshKey,
+  onChanged,
+  onToast,
+}) => {
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [nextCode, setNextCode] = useState("#001");
+  const [query, setQuery] = useState("");
+
+  // Edit / Create Modal
+  const [editing, setEditing] = useState<Account | null>(null);
+  const [showForm, setShowForm] = useState(false);
+  const [formCode, setFormCode] = useState("#001");
+  const [formName, setFormName] = useState("");
+  const [formEmail, setFormEmail] = useState("");
+  const [formEmailType, setFormEmailType] = useState("");
+  const [formRegisteredAt, setFormRegisteredAt] = useState("");
+  const [formNotes, setFormNotes] = useState("");
+  const [formMailboxMode, setFormMailboxMode] = useState<MailboxMode>("none");
+  const [formMailboxConfig, setFormMailboxConfig] = useState("{}");
+
+  // Batch Import Modal
+  const [showImport, setShowImport] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [importPreview, setImportPreview] = useState<
+    { line: number; account_name: string; email: string; email_type: string; notes: string }[]
+  >([]);
+
+  // Read-only Inbox Modal
+  const [mailAccount, setMailAccount] = useState<Account | null>(null);
+  const [messages, setMessages] = useState<MailMessage[]>([]);
+  const [mailLoading, setMailLoading] = useState(false);
+  const [mailError, setMailError] = useState("");
+
+  const loadAccounts = () => {
+    const q = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
+    apiFetch<{ accounts: Account[]; next_code: string }>(`/api/accounts${q}`)
+      .then((res) => {
+        setAccounts(res.accounts);
+        setNextCode(res.next_code);
+      })
+      .catch((err) => onToast(err instanceof Error ? err.message : "加载账号失败"));
+  };
+
+  useEffect(() => {
+    loadAccounts();
+  }, [refreshKey]);
+
+  const openCreate = () => {
+    setEditing(null);
+    setFormCode(nextCode);
+    setFormName("");
+    setFormEmail("");
+    setFormEmailType("");
+    setFormRegisteredAt(formatLocalDateTimeInput(nowDateTimeMinute()));
+    setFormNotes("");
+    setFormMailboxMode("none");
+    setFormMailboxConfig("{}");
+    setShowForm(true);
+  };
+
+  const openEdit = (acc: Account) => {
+    setEditing(acc);
+    setFormCode(acc.code);
+    setFormName(acc.account_name);
+    setFormEmail(acc.email);
+    setFormEmailType(acc.email_type);
+    setFormRegisteredAt(
+      acc.registered_at ? formatLocalDateTimeInput(acc.registered_at) : ""
+    );
+    setFormNotes(acc.notes);
+    setFormMailboxMode(acc.mailbox_mode || "none");
+    setFormMailboxConfig(acc.mailbox_config || "{}");
+    setShowForm(true);
+  };
+
+  const handleSaveAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const payload = {
+      code: formCode,
+      account_name: formName,
+      email: formEmail,
+      email_type: formEmailType,
+      registered_at: formRegisteredAt ? fromDateTimeInput(formRegisteredAt) : null,
+      notes: formNotes,
+      mailbox_mode: formMailboxMode,
+      mailbox_config: formMailboxConfig,
+    };
+    try {
+      if (editing) {
+        await apiFetch(`/api/accounts/${editing.id}`, {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
+        onToast("账号已更新");
+      } else {
+        await apiFetch("/api/accounts", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        onToast("账号已创建");
+      }
+      setShowForm(false);
+      loadAccounts();
+      onChanged();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "保存失败");
+    }
+  };
+
+  const handleDelete = async (acc: Account) => {
+    if (!confirm(`确定删除账号 ${acc.code} ${acc.account_name} 及其关联周期？`)) {
+      return;
+    }
+    try {
+      await apiFetch(`/api/accounts/${acc.id}`, { method: "DELETE" });
+      onToast("账号已删除");
+      loadAccounts();
+      onChanged();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "删除失败");
+    }
+  };
+
+  const handlePreviewImport = async () => {
+    try {
+      const res = await apiFetch<{
+        preview: {
+          line: number;
+          account_name: string;
+          email: string;
+          email_type: string;
+          notes: string;
+        }[];
+      }>("/api/accounts/import", {
+        method: "POST",
+        body: JSON.stringify({
+          text: importText,
+          delimiter: "----",
+          columns: ["account_name", "email", "email_type", "notes"],
+          dry_run: true,
+        }),
+      });
+      setImportPreview(res.preview);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "解析失败");
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    try {
+      const res = await apiFetch<{ created_count: number }>(
+        "/api/accounts/import",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            text: importText,
+            delimiter: "----",
+            columns: ["account_name", "email", "email_type", "notes"],
+            dry_run: false,
+          }),
+        }
+      );
+      onToast(`成功导入 ${res.created_count} 个账号`);
+      setShowImport(false);
+      setImportText("");
+      setImportPreview([]);
+      loadAccounts();
+      onChanged();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "导入失败");
+    }
+  };
+
+  const openMailbox = async (acc: Account) => {
+    setMailAccount(acc);
+    setMessages([]);
+    setMailError("");
+    setMailLoading(true);
+    try {
+      const res = await apiFetch<{
+        configured: boolean;
+        messages: MailMessage[];
+        message?: string;
+        error?: string;
+      }>(`/api/accounts/${acc.id}/messages`);
+      if (!res.configured) {
+        setMailError(res.message || "未配置收件箱");
+      } else {
+        setMessages(res.messages);
+      }
+    } catch (err) {
+      setMailError(err instanceof Error ? err.message : "拉取邮件失败");
+    } finally {
+      setMailLoading(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-2xl bg-white border border-slate-200/80 p-3.5 sm:p-4 shadow-xs flex flex-col sm:flex-row gap-2.5 sm:items-center sm:justify-between">
+        <div className="relative flex-1">
+          <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && loadAccounts()}
+            placeholder="搜索账号名称、#编号、邮箱或备注..."
+            className="w-full rounded-xl border border-slate-200 pl-9 pr-3 py-2 text-xs sm:text-sm focus:border-emerald-500 focus:outline-none"
+          />
+        </div>
+
+        <div className="flex gap-2">
+          <button
+            onClick={() => setShowImport(true)}
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            批量导入
+          </button>
+          <button
+            onClick={openCreate}
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+          >
+            <Plus className="h-4 w-4" />
+            新建账号
+          </button>
+        </div>
+      </div>
+
+      {/* Account Cards */}
+      <div className="space-y-2.5">
+        {accounts.length === 0 ? (
+          <div className="rounded-2xl bg-white border border-slate-200/80 p-10 text-center text-sm text-slate-400">
+            暂无账号台账，点击右上角「新建账号」或「批量导入」
+          </div>
+        ) : (
+          accounts.map((acc) => (
+            <div
+              key={acc.id}
+              className="rounded-2xl bg-white border border-slate-200/80 p-3.5 sm:p-4 shadow-xs space-y-2.5"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-xs font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                      {acc.code}
+                    </span>
+                    <span className="font-semibold text-sm text-slate-900">
+                      {acc.account_name}
+                    </span>
+                    {acc.email_type && (
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
+                        {acc.email_type}
+                      </span>
+                    )}
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700">
+                      在田 {acc.active_cycle_count || 0}
+                    </span>
+                  </div>
+                  <div className="text-xs text-slate-500 space-y-0.5">
+                    {acc.email && <p>邮箱：{acc.email}</p>}
+                    {acc.registered_at && <p>注册时间：{acc.registered_at}</p>}
+                    {acc.latest_expires_at && (
+                      <p>最近到期：{acc.latest_expires_at}</p>
+                    )}
+                    {acc.notes && <p className="text-slate-600">备注：{acc.notes}</p>}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {acc.mailbox_mode !== "none" && (
+                    <button
+                      onClick={() => openMailbox(acc)}
+                      title="只读查看邮件"
+                      className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                    >
+                      <Mail className="h-3.5 w-3.5" />
+                      收件箱
+                    </button>
+                  )}
+                  <button
+                    onClick={() => openEdit(acc)}
+                    className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    onClick={() => handleDelete(acc)}
+                    className="rounded-lg border border-slate-200 p-1.5 text-rose-500 hover:bg-rose-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
+                <CopyChip
+                  label={acc.account_name}
+                  value={acc.account_name}
+                  onCopied={onToast}
+                />
+                <CopyChip label={acc.code} value={acc.code} onCopied={onToast} />
+                {acc.email && (
+                  <CopyChip
+                    label="邮箱"
+                    value={acc.email}
+                    onCopied={onToast}
+                  />
+                )}
+                {acc.latest_expires_at && (
+                  <CopyChip
+                    label="到期时间"
+                    value={acc.latest_expires_at}
+                    onCopied={onToast}
+                  />
+                )}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Create / Edit Account Modal */}
+      {showForm && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4">
+          <div className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-white p-5 shadow-xl">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-base font-semibold text-slate-900">
+                {editing ? "编辑账号" : "新建账号"}
+              </h3>
+              <button
+                onClick={() => setShowForm(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveAccount} className="space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    账号名称（主字段）*
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    placeholder="Team-主力01"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    编号（#开头）
+                  </label>
+                  <input
+                    type="text"
+                    value={formCode}
+                    onChange={(e) => setFormCode(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    邮箱
+                  </label>
+                  <input
+                    type="text"
+                    value={formEmail}
+                    onChange={(e) => setFormEmail(e.target.value)}
+                    placeholder="user@example.com"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    邮箱类型
+                  </label>
+                  <input
+                    type="text"
+                    value={formEmailType}
+                    onChange={(e) => setFormEmailType(e.target.value)}
+                    placeholder="Outlook / 自建 / Gmail"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  注册时间（精确到分钟）
+                </label>
+                <input
+                  type="datetime-local"
+                  value={formRegisteredAt}
+                  onChange={(e) => setFormRegisteredAt(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  备注
+                </label>
+                <textarea
+                  rows={2}
+                  value={formNotes}
+                  onChange={(e) => setFormNotes(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              {/* Optional Read-only Mailbox Viewer Config */}
+              <div className="rounded-xl bg-slate-50 p-3 space-y-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  只读收件箱集成（可选，用于快速查看账单/通知邮件）
+                </label>
+                <select
+                  value={formMailboxMode}
+                  onChange={(e) =>
+                    setFormMailboxMode(e.target.value as MailboxMode)
+                  }
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  <option value="none">不启用</option>
+                  <option value="imap">标准 IMAP 只读</option>
+                  <option value="http_json">自定义 HTTP JSON 接口</option>
+                </select>
+                {formMailboxMode !== "none" && (
+                  <textarea
+                    rows={3}
+                    value={formMailboxConfig}
+                    onChange={(e) => setFormMailboxConfig(e.target.value)}
+                    placeholder={
+                      formMailboxMode === "imap"
+                        ? '{"host":"imap.example.com","port":993,"secure":true,"user":"you@example.com","pass":"授权码"}'
+                        : '{"url":"https://mail-api.example.com/messages?email={email}","token":"xxx"}'
+                    }
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-mono"
+                  />
+                )}
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowForm(false)}
+                  className="flex-1 rounded-xl border border-slate-200 py-2.5 text-sm font-medium text-slate-700"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 rounded-xl bg-emerald-600 py-2.5 text-sm font-semibold text-white"
+                >
+                  保存
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Batch Import Modal */}
+      {showImport && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4">
+          <div className="w-full sm:max-w-xl max-h-[90vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-white p-5 shadow-xl space-y-3.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-slate-900">
+                批量导入账号（---- 分隔）
+              </h3>
+              <button
+                onClick={() => setShowImport(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500">
+              每行一条，格式：<code className="bg-slate-100 px-1 rounded">账号名称----邮箱----邮箱类型----备注</code>（编号将自动按 #001 递增生成）
+            </p>
+            <textarea
+              rows={5}
+              value={importText}
+              onChange={(e) => setImportText(e.target.value)}
+              placeholder={"Team-A----a@example.com----Outlook----主力号\nTeam-B----b@example.com----自建----备用"}
+              className="w-full rounded-xl border border-slate-300 p-3 text-xs font-mono"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={handlePreviewImport}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                解析预览
+              </button>
+              <button
+                type="button"
+                disabled={!importText.trim()}
+                onClick={handleConfirmImport}
+                className="flex-1 rounded-xl bg-emerald-600 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                确认导入
+              </button>
+            </div>
+
+            {importPreview.length > 0 && (
+              <div className="rounded-xl border border-slate-200 overflow-hidden text-xs">
+                <div className="bg-slate-50 px-3 py-2 font-semibold text-slate-700">
+                  预览（共 {importPreview.length} 条）
+                </div>
+                <div className="divide-y divide-slate-100 max-h-48 overflow-y-auto">
+                  {importPreview.map((p) => (
+                    <div key={p.line} className="px-3 py-2 flex flex-wrap gap-2">
+                      <span className="font-semibold">{p.account_name}</span>
+                      <span className="text-slate-500">{p.email}</span>
+                      {p.email_type && (
+                        <span className="bg-slate-100 px-1.5 rounded">{p.email_type}</span>
+                      )}
+                      {p.notes && <span className="text-slate-400">{p.notes}</span>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Read-only Mailbox Drawer */}
+      {mailAccount && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4">
+          <div className="w-full sm:max-w-xl max-h-[85vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-white p-5 shadow-xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-slate-900">
+                只读收件箱 · {mailAccount.code} {mailAccount.account_name}
+              </h3>
+              <button
+                onClick={() => setMailAccount(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            {mailLoading ? (
+              <div className="py-10 text-center text-sm text-slate-400">拉取最近邮件中...</div>
+            ) : mailError ? (
+              <div className="rounded-xl bg-rose-50 p-3 text-xs text-rose-700">{mailError}</div>
+            ) : messages.length === 0 ? (
+              <div className="py-10 text-center text-sm text-slate-400">暂无邮件</div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {messages.map((m) => (
+                  <div key={m.id} className="py-3 space-y-1">
+                    <div className="font-semibold text-sm text-slate-900">{m.subject}</div>
+                    <div className="text-xs text-slate-500">
+                      {m.from} · {m.date}
+                    </div>
+                    <p className="text-xs text-slate-600 whitespace-pre-wrap break-words bg-slate-50 rounded-lg p-2">
+                      {m.body || m.snippet}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

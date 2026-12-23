@@ -1,0 +1,19 @@
+services:
+  veggie-manager:
+    image: ghcr.io/emengweb/veggie-manager:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: veggie-manager
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      PORT: "3000"
+      DB_PATH: "/app/data/veggie-manager.db"
+      TZ: "${TZ:-Asia/Shanghai}"
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-change_me_strong_password}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+    volumes:
+      - ./data:/app/data
