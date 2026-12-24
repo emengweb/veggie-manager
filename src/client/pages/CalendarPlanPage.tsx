@@ -3,12 +3,19 @@ import {
   Calendar as CalendarIcon,
   ChevronLeft,
   ChevronRight,
+  Eraser,
   Minus,
   Plus,
   Sparkles,
   Sprout,
+  X,
 } from "lucide-react";
-import type { HolidayEntry, SuitabilityEvaluation } from "../../server/types";
+import type {
+  HolidayEntry,
+  PlanClearScope,
+  PlanRangeType,
+  SuitabilityEvaluation,
+} from "../../server/types";
 import { apiFetch } from "../api";
 
 interface CalendarDayCell {
@@ -44,6 +51,12 @@ interface CalendarPlanPageProps {
 
 const WEEK_HEADERS = ["日", "一", "二", "三", "四", "五", "六"];
 
+const RANGE_OPTIONS: { id: PlanRangeType; label: string }[] = [
+  { id: "current_month", label: "当月" },
+  { id: "next_30d", label: "未来30天" },
+  { id: "next_month", label: "下个月" },
+];
+
 export const CalendarPlanPage: React.FC<CalendarPlanPageProps> = ({
   refreshKey,
   onPlantOnDate,
@@ -55,22 +68,41 @@ export const CalendarPlanPage: React.FC<CalendarPlanPageProps> = ({
   });
   const [data, setData] = useState<CalendarResponse | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>("");
+  const [rangeType, setRangeType] = useState<PlanRangeType>("current_month");
   const [planTarget, setPlanTarget] = useState<string>("10");
   const [fromTodayOnly, setFromTodayOnly] = useState(true);
   const [generating, setGenerating] = useState(false);
+
+  // Clear slots modal state
+  const [showClearModal, setShowClearModal] = useState(false);
+  const [clearScope, setClearScope] = useState<PlanClearScope>("from_today");
+  const [clearMonth, setClearMonth] = useState(month);
+  const [clearing, setClearing] = useState(false);
 
   const loadMonth = () => {
     apiFetch<CalendarResponse>(`/api/calendar/month?month=${month}`)
       .then((res) => {
         setData(res);
-        setPlanTarget(String(res.plan.target_count || 10));
+        setPlanTarget((prev) =>
+          res.plan.target_count > 0 ? String(res.plan.target_count) : prev
+        );
         setSelectedDate((prev) => {
-          if (prev && prev.startsWith(res.current_month.month)) return prev;
-          if (res.now.date.startsWith(res.current_month.month)) return res.now.date;
+          if (
+            prev &&
+            (prev.startsWith(res.current_month.month) ||
+              prev.startsWith(res.next_month.month))
+          ) {
+            return prev;
+          }
+          if (res.now.date.startsWith(res.current_month.month)) {
+            return res.now.date;
+          }
           return `${res.current_month.month}-01`;
         });
       })
-      .catch((err) => onToast(err instanceof Error ? err.message : "加载日历失败"));
+      .catch((err) =>
+        onToast(err instanceof Error ? err.message : "加载日历失败")
+      );
   };
 
   useEffect(() => {
@@ -88,20 +120,50 @@ export const CalendarPlanPage: React.FC<CalendarPlanPageProps> = ({
   const handleGeneratePlan = async () => {
     setGenerating(true);
     try {
-      await apiFetch("/api/plans/generate", {
+      const res = await apiFetch<{
+        start_date: string;
+        end_date: string;
+        target_count: number;
+      }>("/api/plans/generate", {
         method: "POST",
         body: JSON.stringify({
+          range_type: rangeType,
           plan_month: month,
           target_count: Number(planTarget) || 0,
-          from_today_only: fromTodayOnly,
+          from_today_only: rangeType === "current_month" ? fromTodayOnly : false,
         }),
       });
-      onToast("已自动生成本月建议种菜槽位");
+      onToast(
+        `已为 ${res.start_date} ~ ${res.end_date} 分配 ${res.target_count} 个建议槽位`
+      );
       loadMonth();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "生成计划失败");
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const handleClearSlots = async () => {
+    setClearing(true);
+    try {
+      const res = await apiFetch<{ deleted_count: number; detail: string }>(
+        "/api/plans/clear",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            scope: clearScope,
+            month: clearScope === "month" ? clearMonth : undefined,
+          }),
+        }
+      );
+      onToast(`${res.detail}（共清理 ${res.deleted_count} 天）`);
+      setShowClearModal(false);
+      loadMonth();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "清理失败");
+    } finally {
+      setClearing(false);
     }
   };
 
@@ -121,12 +183,16 @@ export const CalendarPlanPage: React.FC<CalendarPlanPageProps> = ({
   };
 
   if (!data) {
-    return <div className="py-16 text-center text-sm text-slate-400">加载日历盘...</div>;
+    return (
+      <div className="py-16 text-center text-sm text-slate-400">
+        加载日历盘...
+      </div>
+    );
   }
 
+  const allDays = [...data.current_month.days, ...data.next_month.days];
   const selectedCell =
-    data.current_month.days.find((d) => d.date === selectedDate) ||
-    data.current_month.days[0];
+    allDays.find((d) => d.date === selectedDate) || data.current_month.days[0];
   const linkedExpiryDate = selectedCell?.evaluation.expiry_date || "";
 
   const renderGrid = (block: MonthBlock, isPrimary: boolean) => {
@@ -141,7 +207,7 @@ export const CalendarPlanPage: React.FC<CalendarPlanPageProps> = ({
           <h3 className="text-sm font-bold text-slate-900">
             {block.year} 年 {block.month_num} 月
             <span className="ml-2 text-xs font-normal text-slate-500">
-              {isPrimary ? "种菜盘（点选试算）" : "次月到期联动盘"}
+              {isPrimary ? "当月种菜盘（点选试算）" : "次月联动 / 跨月槽位盘"}
             </span>
           </h3>
         </div>
@@ -158,8 +224,8 @@ export const CalendarPlanPage: React.FC<CalendarPlanPageProps> = ({
           ))}
           {block.days.map((cell) => {
             const isToday = cell.date === data.now.date;
-            const isSelected = isPrimary && cell.date === selectedDate;
-            const isLinkedExpiry = !isPrimary && cell.date === linkedExpiryDate;
+            const isSelected = cell.date === selectedDate;
+            const isLinkedExpiry = cell.date === linkedExpiryDate;
 
             let bgCls = "bg-slate-50 border-slate-200/70";
             if (isPrimary) {
@@ -174,6 +240,8 @@ export const CalendarPlanPage: React.FC<CalendarPlanPageProps> = ({
               const wd = new Date(`${cell.date}T00:00:00Z`).getUTCDay();
               if (cell.holiday?.isOffDay || wd === 0 || wd === 6) {
                 bgCls = "bg-rose-50/60 border-rose-200/60";
+              } else if (cell.planned_count > 0) {
+                bgCls = "bg-emerald-50/60 border-emerald-200/80";
               }
             }
 
@@ -187,10 +255,8 @@ export const CalendarPlanPage: React.FC<CalendarPlanPageProps> = ({
               <button
                 key={cell.date}
                 type="button"
-                onClick={() => isPrimary && setSelectedDate(cell.date)}
-                className={`h-14 sm:h-16 rounded-xl border p-1 flex flex-col justify-between text-left transition ${bgCls} ${ringCls} ${
-                  isPrimary ? "cursor-pointer active:scale-95" : "cursor-default"
-                }`}
+                onClick={() => setSelectedDate(cell.date)}
+                className={`h-14 sm:h-16 rounded-xl border p-1 flex flex-col justify-between text-left transition cursor-pointer active:scale-95 ${bgCls} ${ringCls}`}
               >
                 <div className="flex items-center justify-between w-full">
                   <span
@@ -216,8 +282,8 @@ export const CalendarPlanPage: React.FC<CalendarPlanPageProps> = ({
                 </div>
 
                 <div className="flex flex-col gap-0.5 w-full">
-                  {isPrimary && cell.planned_count > 0 && (
-                    <div className="text-[10px] font-semibold text-emerald-700 bg-white/80 rounded px-1 truncate">
+                  {cell.planned_count > 0 && (
+                    <div className="text-[10px] font-semibold text-emerald-700 bg-white/85 rounded px-1 truncate">
                       槽 {cell.planted_count}/{cell.planned_count}
                     </div>
                   )}
@@ -227,7 +293,7 @@ export const CalendarPlanPage: React.FC<CalendarPlanPageProps> = ({
                     </div>
                   )}
                   {!isPrimary && cell.expiry_count > 0 && (
-                    <div className="text-[10px] font-semibold text-indigo-700 bg-white/80 rounded px-1 truncate">
+                    <div className="text-[10px] font-semibold text-indigo-700 bg-white/85 rounded px-1 truncate">
                       到 {cell.expiry_count}
                     </div>
                   )}
@@ -242,12 +308,14 @@ export const CalendarPlanPage: React.FC<CalendarPlanPageProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Month Switcher & Monthly Plan Generator */}
+      {/* Month Switcher & Plan Generator */}
       <div className="rounded-2xl bg-white border border-slate-200/80 p-4 shadow-xs space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <CalendarIcon className="h-5 w-5 text-emerald-600" />
-            <h2 className="text-base font-bold text-slate-900">双月日历盘 & 种菜计划</h2>
+            <h2 className="text-base font-bold text-slate-900">
+              双月日历盘 & 自动种菜计划
+            </h2>
           </div>
           <div className="flex items-center gap-1.5">
             <button
@@ -267,37 +335,88 @@ export const CalendarPlanPage: React.FC<CalendarPlanPageProps> = ({
         </div>
 
         {/* Plan Generator Controls */}
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-2 border-t border-slate-100">
-          <div className="flex items-center gap-2 flex-1">
+        <div className="flex flex-col gap-2.5 pt-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium text-slate-600 shrink-0">
-              本月计划种菜数
+              计划范围
             </span>
-            <input
-              type="number"
-              min="0"
-              max="300"
-              value={planTarget}
-              onChange={(e) => setPlanTarget(e.target.value)}
-              className="w-20 rounded-xl border border-slate-300 px-2.5 py-1.5 text-sm font-semibold text-center"
-            />
-            <label className="flex items-center gap-1 text-xs text-slate-600 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={fromTodayOnly}
-                onChange={(e) => setFromTodayOnly(e.target.checked)}
-                className="h-3.5 w-3.5 rounded text-emerald-600"
-              />
-              仅从今天起排
-            </label>
+            <div className="inline-flex rounded-xl bg-slate-100 p-1">
+              {RANGE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setRangeType(opt.id)}
+                  className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                    rangeType === opt.id
+                      ? "bg-white text-emerald-700 shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <button
-            onClick={handleGeneratePlan}
-            disabled={generating}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-emerald-700 active:scale-95 disabled:opacity-50"
-          >
-            <Sparkles className="h-4 w-4" />
-            {generating ? "排布中..." : "自动分配建议槽位"}
-          </button>
+
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5 flex-1">
+              <span className="text-xs font-medium text-slate-600 shrink-0">
+                计划种菜数
+              </span>
+              <input
+                type="number"
+                min="0"
+                max="300"
+                value={planTarget}
+                onChange={(e) => setPlanTarget(e.target.value)}
+                className="w-20 rounded-xl border border-slate-300 px-2.5 py-1.5 text-sm font-semibold text-center"
+              />
+              {rangeType === "current_month" && (
+                <label className="flex items-center gap-1 text-xs text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={fromTodayOnly}
+                    onChange={(e) => setFromTodayOnly(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded text-emerald-600"
+                  />
+                  仅从今天起排
+                </label>
+              )}
+              {rangeType === "next_30d" && (
+                <span className="text-xs text-slate-400">
+                  从今日起连续 30 天跨月排布
+                </span>
+              )}
+              {rangeType === "next_month" && (
+                <span className="text-xs text-slate-400">
+                  排布到 {data.next_month.month} 整月
+                </span>
+              )}
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setClearScope("from_today");
+                  setClearMonth(month);
+                  setShowClearModal(true);
+                }}
+                className="inline-flex items-center justify-center gap-1 rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition"
+              >
+                <Eraser className="h-3.5 w-3.5" />
+                清理槽位
+              </button>
+              <button
+                onClick={handleGeneratePlan}
+                disabled={generating}
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-emerald-700 active:scale-95 disabled:opacity-50"
+              >
+                <Sparkles className="h-4 w-4" />
+                {generating ? "排布中..." : "自动分配建议槽位"}
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* Legend */}
@@ -383,6 +502,127 @@ export const CalendarPlanPage: React.FC<CalendarPlanPageProps> = ({
         {renderGrid(data.current_month, true)}
         {renderGrid(data.next_month, false)}
       </div>
+
+      {/* Clear Slots Modal */}
+      {showClearModal && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4">
+          <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-white p-5 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-slate-900 flex items-center gap-1.5">
+                <Eraser className="h-4 w-4 text-rose-500" />
+                清理计划种菜槽位
+              </h3>
+              <button
+                onClick={() => setShowClearModal(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              <label
+                className={`block rounded-xl border p-3 cursor-pointer transition ${
+                  clearScope === "from_today"
+                    ? "border-emerald-500 bg-emerald-50/50"
+                    : "border-slate-200 hover:bg-slate-50"
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="clear_scope"
+                    checked={clearScope === "from_today"}
+                    onChange={() => setClearScope("from_today")}
+                    className="text-emerald-600"
+                  />
+                  <span className="text-sm font-semibold text-slate-900">
+                    清理今日及以后（默认）
+                  </span>
+                </div>
+                <p className="mt-1 pl-6 text-xs text-slate-500">
+                  清除 {data.now.date} 及之后的所有预定槽位，保留历史计划记录。
+                </p>
+              </label>
+
+              <label
+                className={`block rounded-xl border p-3 cursor-pointer transition ${
+                  clearScope === "month"
+                    ? "border-emerald-500 bg-emerald-50/50"
+                    : "border-slate-200 hover:bg-slate-50"
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="clear_scope"
+                    checked={clearScope === "month"}
+                    onChange={() => setClearScope("month")}
+                    className="text-emerald-600"
+                  />
+                  <span className="text-sm font-semibold text-slate-900">
+                    清理指定月份
+                  </span>
+                </div>
+                <div className="mt-2 pl-6">
+                  <input
+                    type="month"
+                    value={clearMonth}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => {
+                      setClearScope("month");
+                      setClearMonth(e.target.value);
+                    }}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                  />
+                </div>
+              </label>
+
+              <label
+                className={`block rounded-xl border p-3 cursor-pointer transition ${
+                  clearScope === "all"
+                    ? "border-rose-500 bg-rose-50/60"
+                    : "border-slate-200 hover:bg-slate-50"
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="clear_scope"
+                    checked={clearScope === "all"}
+                    onChange={() => setClearScope("all")}
+                    className="text-rose-600"
+                  />
+                  <span className="text-sm font-semibold text-rose-700">
+                    清理所有（含历史计划）
+                  </span>
+                </div>
+                <p className="mt-1 pl-6 text-xs text-rose-600/80">
+                  清空数据库中的全部历史与未来计划槽位（不影响已种菜记录）。
+                </p>
+              </label>
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowClearModal(false)}
+                className="flex-1 rounded-xl border border-slate-200 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={clearing}
+                onClick={handleClearSlots}
+                className="flex-1 rounded-xl bg-rose-600 py-2.5 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {clearing ? "清理中..." : "确认清理"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -4,8 +4,10 @@ import {
   calculateExpiresAt,
   evaluatePlantingDate,
   generateMonthlyPlanSlots,
+  generatePlanSlotsForRange,
 } from "../src/server/calendar";
 import { createApp } from "../src/server/app";
+import { extractVerificationCode, stripHtml } from "../src/server/mail";
 
 describe("Calendar & Suitability Engine", () => {
   test("calculates next-month anchor precise to the minute with end-of-month clamping", () => {
@@ -84,6 +86,39 @@ describe("Calendar & Suitability Engine", () => {
     }
   });
 });
+
+
+  test("supports current_month, next_30d, and next_month plan ranges", () => {
+    const db = createDatabase(":memory:");
+    const nextMonthPlan = generatePlanSlotsForRange(db, {
+      rangeType: "next_month",
+      baseMonth: "2027-02",
+      targetCount: 8,
+    });
+    expect(nextMonthPlan.start_date).toBe("2027-03-01");
+    expect(nextMonthPlan.end_date).toBe("2027-03-31");
+    expect(nextMonthPlan.affected_months).toEqual(["2027-03"]);
+    expect(
+      nextMonthPlan.slots.reduce((acc, item) => acc + item.planned_count, 0)
+    ).toBe(8);
+    for (const slot of nextMonthPlan.slots) {
+      expect(slot.plan_month).toBe("2027-03");
+      expect(slot.suitability?.level).not.toBe("unsuitable");
+    }
+
+    const rolling30 = generatePlanSlotsForRange(db, {
+      rangeType: "next_30d",
+      targetCount: 12,
+    });
+    expect(
+      rolling30.slots.reduce((acc, item) => acc + item.planned_count, 0)
+    ).toBe(12);
+    for (const slot of rolling30.slots) {
+      expect(slot.slot_date >= rolling30.start_date).toBe(true);
+      expect(slot.slot_date <= rolling30.end_date).toBe(true);
+      expect(slot.suitability?.level).not.toBe("unsuitable");
+    }
+  });
 
 describe("API Integration (Auth, Accounts, Cycles, Renew, Sell, Finance)", () => {
   test("full lifecycle end-to-end", async () => {
@@ -211,5 +246,58 @@ describe("API Integration (Auth, Accounts, Cycles, Renew, Sell, Finance)", () =>
     expect(excJson.summary.cost).toBe(100);
     expect(excJson.summary.revenue).toBe(180);
     expect(excJson.summary.net).toBe(80);
+
+    // Plan clear scopes: from_today, month, all
+    await app.request("/api/plans/slot", {
+      method: "PUT",
+      headers: authedHeaders,
+      body: JSON.stringify({ slot_date: "2020-01-10", planned_count: 2 }),
+    });
+    await app.request("/api/plans/slot", {
+      method: "PUT",
+      headers: authedHeaders,
+      body: JSON.stringify({ slot_date: "2099-05-10", planned_count: 3 }),
+    });
+    await app.request("/api/plans/slot", {
+      method: "PUT",
+      headers: authedHeaders,
+      body: JSON.stringify({ slot_date: "2099-06-10", planned_count: 4 }),
+    });
+
+    // Clear specific month (2099-05)
+    const clearMonthRes = await app.request("/api/plans/clear", {
+      method: "POST",
+      headers: authedHeaders,
+      body: JSON.stringify({ scope: "month", month: "2099-05" }),
+    });
+    expect(clearMonthRes.status).toBe(200);
+    expect(((await clearMonthRes.json()) as { deleted_count: number }).deleted_count).toBe(1);
+
+    // Clear from_today (removes 2099-06, keeps 2020-01)
+    const clearTodayRes = await app.request("/api/plans/clear", {
+      method: "POST",
+      headers: authedHeaders,
+      body: JSON.stringify({ scope: "from_today" }),
+    });
+    expect(clearTodayRes.status).toBe(200);
+    expect(((await clearTodayRes.json()) as { deleted_count: number }).deleted_count).toBe(1);
+
+    // Clear all (removes remaining 2020-01)
+    const clearAllRes = await app.request("/api/plans/clear", {
+      method: "POST",
+      headers: authedHeaders,
+      body: JSON.stringify({ scope: "all" }),
+    });
+    expect(clearAllRes.status).toBe(200);
+    expect(((await clearAllRes.json()) as { deleted_count: number }).deleted_count).toBe(1);
+  });
+});
+
+describe("Read-only Mailbox Helpers", () => {
+  test("extracts 6-digit verification codes and strips HTML cleanly", () => {
+    expect(extractVerificationCode("Your verification code is 482910.")).toBe("482910");
+    expect(extractVerificationCode("您的验证码：739201，5分钟内有效")).toBe("739201");
+    expect(extractVerificationCode("No numbers here")).toBeUndefined();
+    expect(stripHtml("<div><p>Hello&nbsp;<b>World</b></p></div>")).toBe("Hello World");
   });
 });

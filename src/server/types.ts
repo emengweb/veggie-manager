@@ -1,7 +1,9 @@
 export type CycleMode = "monthly_anchor" | "fixed_30d";
 export type CycleStatus = "active" | "renewed" | "expired" | "cancelled";
 export type SuitabilityLevel = "suitable" | "caution" | "unsuitable";
-export type MailboxMode = "none" | "imap" | "http_json";
+export type MailboxMode = "none" | "imap" | "graph_oauth" | "cfworker" | "http_json";
+export type PlanRangeType = "current_month" | "next_30d" | "next_month";
+export type PlanClearScope = "from_today" | "month" | "all";
 
 export interface HolidayEntry {
   date: string; // YYYY-MM-DD
@@ -116,4 +118,5 @@ export interface MailMessage {
   date: string;
   snippet: string;
   body: string;
+  code?: string;
 }

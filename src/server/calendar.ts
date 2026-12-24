@@ -3,6 +3,7 @@ import type {
   AppSettings,
   CycleMode,
   HolidayEntry,
+  PlanRangeType,
   PlantingSlot,
   SuitabilityEvaluation,
   SuitabilityLevel,
@@ -246,21 +247,69 @@ export function evaluatePlantingDate(
   };
 }
 
-export function generateMonthlyPlanSlots(
+export interface PlanGenerationResult {
+  range_type: PlanRangeType;
+  start_date: string;
+  end_date: string;
+  affected_months: string[];
+  slots: PlantingSlot[];
+}
+
+export function generatePlanSlotsForRange(
   db: Database,
-  planMonth: string,
-  targetCount: number,
-  options?: { fromTodayOnly?: boolean; mode?: CycleMode }
-): PlantingSlot[] {
+  options: {
+    rangeType: PlanRangeType;
+    baseMonth?: string;
+    targetCount: number;
+    fromTodayOnly?: boolean;
+    mode?: CycleMode;
+  }
+): PlanGenerationResult {
   const settings = getSettings(db);
   const holidays = getHolidayMap(db);
   const expiryCounts = getActiveExpiryCountsByDate(db);
-  const plantedCounts = getPlantedCountsByDate(db, planMonth);
-  const mode = options?.mode || settings.default_cycle_mode;
-
-  const [y, m] = planMonth.split("-").map(Number);
-  const totalDays = daysInMonth(y, m);
+  const mode = options.mode || settings.default_cycle_mode;
   const today = formatNowInTimezone(settings.timezone).date;
+  const baseMonth = options.baseMonth || today.slice(0, 7);
+
+  let startDate = "";
+  let endDate = "";
+
+  if (options.rangeType === "next_30d") {
+    startDate = today;
+    endDate = addDaysToDateStr(today, 29);
+  } else if (options.rangeType === "next_month") {
+    const [y, m] = baseMonth.split("-").map(Number);
+    const nextY = m === 12 ? y + 1 : y;
+    const nextM = m === 12 ? 1 : m + 1;
+    const total = daysInMonth(nextY, nextM);
+    startDate = `${nextY}-${pad2(nextM)}-01`;
+    endDate = `${nextY}-${pad2(nextM)}-${pad2(total)}`;
+  } else {
+    const [y, m] = baseMonth.split("-").map(Number);
+    const total = daysInMonth(y, m);
+    startDate = `${y}-${pad2(m)}-01`;
+    endDate = `${y}-${pad2(m)}-${pad2(total)}`;
+    if (options.fromTodayOnly && today >= startDate && today <= endDate) {
+      startDate = today;
+    }
+  }
+
+  const affectedMonthSet = new Set<string>();
+  const dates: string[] = [];
+  let cursor = startDate;
+  while (cursor <= endDate) {
+    dates.push(cursor);
+    affectedMonthSet.add(cursor.slice(0, 7));
+    cursor = addDaysToDateStr(cursor, 1);
+  }
+  const affectedMonths = Array.from(affectedMonthSet).sort();
+
+  const plantedCounts = new Map<string, number>();
+  for (const ym of affectedMonths) {
+    const map = getPlantedCountsByDate(db, ym);
+    for (const [k, v] of map.entries()) plantedCounts.set(k, v);
+  }
 
   const candidates: {
     date: string;
@@ -269,9 +318,7 @@ export function generateMonthlyPlanSlots(
     actual: number;
   }[] = [];
 
-  for (let d = 1; d <= totalDays; d++) {
-    const dateStr = `${y}-${pad2(m)}-${pad2(d)}`;
-    if (options?.fromTodayOnly && dateStr < today) continue;
+  for (const dateStr of dates) {
     const evaluation = evaluatePlantingDate(
       dateStr,
       mode,
@@ -292,10 +339,9 @@ export function generateMonthlyPlanSlots(
   const pool =
     greenDays.length > 0 ? greenDays : yellowDays.length > 0 ? yellowDays : [];
 
-  const remaining = Math.max(0, Math.floor(targetCount));
+  const remaining = Math.max(0, Math.floor(options.targetCount));
   for (let i = 0; i < remaining; i++) {
     if (pool.length === 0) break;
-    // Choose the day with the lowest combined load (existing expiries + already planned slots)
     let best = pool[0];
     let bestScore = best.eval.existing_expiry_count + best.planned;
     for (const item of pool) {
@@ -308,16 +354,39 @@ export function generateMonthlyPlanSlots(
     best.planned += 1;
   }
 
-  return candidates
+  const slots: PlantingSlot[] = candidates
     .filter((c) => c.planned > 0)
     .map((c) => ({
-      plan_month: planMonth,
+      plan_month: c.date.slice(0, 7),
       slot_date: c.date,
       planned_count: c.planned,
       actual_count: c.actual,
       suitability: c.eval,
       is_manual: 0,
     }));
+
+  return {
+    range_type: options.rangeType,
+    start_date: startDate,
+    end_date: endDate,
+    affected_months: affectedMonths,
+    slots,
+  };
+}
+
+export function generateMonthlyPlanSlots(
+  db: Database,
+  planMonth: string,
+  targetCount: number,
+  options?: { fromTodayOnly?: boolean; mode?: CycleMode }
+): PlantingSlot[] {
+  return generatePlanSlotsForRange(db, {
+    rangeType: "current_month",
+    baseMonth: planMonth,
+    targetCount,
+    fromTodayOnly: options?.fromTodayOnly,
+    mode: options?.mode,
+  }).slots;
 }
 
 export async function syncHolidaysOnline(

@@ -10,7 +10,7 @@ import {
   diffDays,
   evaluatePlantingDate,
   formatNowInTimezone,
-  generateMonthlyPlanSlots,
+  generatePlanSlotsForRange,
   getActiveExpiryCountsByDate,
   getPlantedCountsByDate,
   normalizeDateTimeMinute,
@@ -32,7 +32,7 @@ import {
   sendWebhookNotification,
 } from "./notifications";
 import { fetchAccountMessages } from "./mail";
-import type { Account, Cycle, CycleMode, Tag } from "./types";
+import type { Account, Cycle, CycleMode, PlanClearScope, PlanRangeType, Tag } from "./types";
 
 const SESSION_COOKIE = "vm_session";
 const SESSION_DAYS = 30;
@@ -364,47 +364,76 @@ export function createApp(db: Database): Hono {
     );
   });
 
-  // Monthly planting plan & suggested slots
+  // Planting plan & suggested slots (current_month | next_30d | next_month)
   app.post("/api/plans/generate", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as {
+      range_type?: PlanRangeType;
       plan_month?: string;
       target_count?: number;
       from_today_only?: boolean;
       notes?: string;
     };
     const settings = getSettings(db);
-    const planMonth =
+    const rangeType: PlanRangeType =
+      body.range_type === "next_30d" || body.range_type === "next_month"
+        ? body.range_type
+        : "current_month";
+    const baseMonth =
       body.plan_month || formatNowInTimezone(settings.timezone).date.slice(0, 7);
     const targetCount = Math.max(0, Number(body.target_count) || 0);
 
-    const slots = generateMonthlyPlanSlots(db, planMonth, targetCount, {
+    const generated = generatePlanSlotsForRange(db, {
+      rangeType,
+      baseMonth,
+      targetCount,
       fromTodayOnly: Boolean(body.from_today_only),
     });
 
     const tx = db.transaction(() => {
       db.prepare(
+        `DELETE FROM planting_slots WHERE slot_date >= ? AND slot_date <= ?`
+      ).run(generated.start_date, generated.end_date);
+
+      const insertSlot = db.prepare(
+        `INSERT INTO planting_slots (plan_month, slot_date, planned_count, is_manual)
+         VALUES (?, ?, ?, 0)
+         ON CONFLICT(slot_date) DO UPDATE SET
+           plan_month = excluded.plan_month,
+           planned_count = excluded.planned_count,
+           is_manual = 0,
+           updated_at = datetime('now')`
+      );
+      for (const s of generated.slots) {
+        insertSlot.run(s.plan_month, s.slot_date, s.planned_count);
+      }
+
+      const sumStmt = db.prepare(
+        `SELECT COALESCE(SUM(planned_count), 0) as s FROM planting_slots WHERE plan_month = ?`
+      );
+      const upsertPlan = db.prepare(
         `INSERT INTO planting_plans (plan_month, target_count, notes, updated_at)
          VALUES (?, ?, ?, datetime('now'))
          ON CONFLICT(plan_month) DO UPDATE SET
            target_count = excluded.target_count,
            notes = excluded.notes,
            updated_at = datetime('now')`
-      ).run(planMonth, targetCount, body.notes || "");
-
-      db.prepare(`DELETE FROM planting_slots WHERE plan_month = ?`).run(
-        planMonth
       );
-      const insertSlot = db.prepare(
-        `INSERT INTO planting_slots (plan_month, slot_date, planned_count, is_manual)
-         VALUES (?, ?, ?, 0)`
-      );
-      for (const s of slots) {
-        insertSlot.run(planMonth, s.slot_date, s.planned_count);
+      for (const ym of generated.affected_months) {
+        const total = (sumStmt.get(ym) as { s: number }).s;
+        upsertPlan.run(ym, total, body.notes || "");
       }
     });
     tx();
 
-    return c.json({ ok: true, plan_month: planMonth, target_count: targetCount, slots });
+    return c.json({
+      ok: true,
+      range_type: generated.range_type,
+      start_date: generated.start_date,
+      end_date: generated.end_date,
+      affected_months: generated.affected_months,
+      target_count: targetCount,
+      slots: generated.slots,
+    });
   });
 
   app.put("/api/plans/slot", async (c) => {
@@ -448,6 +477,84 @@ export function createApp(db: Database): Hono {
     ).run(planMonth, total);
 
     return c.json({ ok: true, slot_date: body.slot_date, planned_count: count, total });
+  });
+
+  app.post("/api/plans/clear", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      scope?: PlanClearScope;
+      month?: string;
+    };
+    const settings = getSettings(db);
+    const today = formatNowInTimezone(settings.timezone).date;
+    const scope: PlanClearScope =
+      body.scope === "month" || body.scope === "all"
+        ? body.scope
+        : "from_today";
+
+    let deletedCount = 0;
+    let detail = "";
+
+    const tx = db.transaction(() => {
+      if (scope === "all") {
+        const res = db.prepare(`DELETE FROM planting_slots`).run();
+        db.prepare(`DELETE FROM planting_plans`).run();
+        deletedCount = Number(res.changes);
+        detail = "已清理全部历史与未来计划槽位";
+      } else if (scope === "month") {
+        const targetMonth = body.month || today.slice(0, 7);
+        if (!/^\d{4}-\d{2}$/.test(targetMonth)) {
+          throw new Error("月份格式无效，应为 YYYY-MM");
+        }
+        const res = db
+          .prepare(`DELETE FROM planting_slots WHERE plan_month = ?`)
+          .run(targetMonth);
+        db.prepare(`DELETE FROM planting_plans WHERE plan_month = ?`).run(
+          targetMonth
+        );
+        deletedCount = Number(res.changes);
+        detail = `已清理 ${targetMonth} 的计划槽位`;
+      } else {
+        const affected = db
+          .prepare(
+            `SELECT DISTINCT plan_month FROM planting_slots WHERE slot_date >= ?`
+          )
+          .all(today) as { plan_month: string }[];
+        const res = db
+          .prepare(`DELETE FROM planting_slots WHERE slot_date >= ?`)
+          .run(today);
+        deletedCount = Number(res.changes);
+
+        const sumStmt = db.prepare(
+          `SELECT COALESCE(SUM(planned_count), 0) as s FROM planting_slots WHERE plan_month = ?`
+        );
+        const updatePlan = db.prepare(
+          `UPDATE planting_plans SET target_count = ?, updated_at = datetime('now') WHERE plan_month = ?`
+        );
+        const deletePlan = db.prepare(
+          `DELETE FROM planting_plans WHERE plan_month = ?`
+        );
+        for (const row of affected) {
+          const remaining = (sumStmt.get(row.plan_month) as { s: number }).s;
+          if (remaining > 0) {
+            updatePlan.run(remaining, row.plan_month);
+          } else {
+            deletePlan.run(row.plan_month);
+          }
+        }
+        detail = `已清理 ${today} 及之后的计划槽位`;
+      }
+    });
+
+    try {
+      tx();
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "清理失败" },
+        400
+      );
+    }
+
+    return c.json({ ok: true, scope, deleted_count: deletedCount, detail });
   });
 
   // Tags CRUD
