@@ -36,8 +36,12 @@ const IMAP_PRESETS = [
 const MAILBOX_LABELS: Record<MailboxMode, string> = {
   none: "未启用",
   imap: "IMAP",
+  gmail_oauth: "Gmail OAuth2",
   graph_oauth: "Outlook Graph",
   cfworker: "CFWorker",
+  icloud_url: "iCloud URL",
+  remail: "ReMail",
+  smailr: "Smailr",
   http_json: "HTTP JSON",
 };
 
@@ -61,6 +65,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
   const [formNotes, setFormNotes] = useState("");
   const [formMailboxMode, setFormMailboxMode] = useState<MailboxMode>("none");
   const [mbCfg, setMbCfg] = useState<Record<string, unknown>>({});
+  const [quickCredLine, setQuickCredLine] = useState("");
 
   // Batch Import Modal
   const [showImport, setShowImport] = useState(false);
@@ -76,6 +81,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
   const [mailError, setMailError] = useState("");
   const [mailLimit, setMailLimit] = useState(20);
   const [mailSearch, setMailSearch] = useState("");
+  const [mailAutoRefresh, setMailAutoRefresh] = useState(false);
 
   const loadAccounts = () => {
     const q = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
@@ -105,6 +111,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
     setFormNotes("");
     setFormMailboxMode("none");
     setMbCfg({});
+    setQuickCredLine("");
     setShowForm(true);
   };
 
@@ -124,6 +131,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
     } catch {
       setMbCfg({});
     }
+    setQuickCredLine("");
     setShowForm(true);
   };
 
@@ -249,9 +257,49 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
     }
   };
 
+  const handleParseCredentialLine = async () => {
+    const line = quickCredLine.trim();
+    if (!line) return;
+    try {
+      const res = await apiFetch<{
+        parsed: {
+          mailbox_mode: MailboxMode;
+          email: string;
+          email_type: string;
+          mailbox_config: Record<string, unknown>;
+        };
+      }>("/api/accounts/parse-mailbox-line", {
+        method: "POST",
+        body: JSON.stringify({ line }),
+      });
+      setFormMailboxMode(res.parsed.mailbox_mode);
+      setMbCfg(res.parsed.mailbox_config);
+      if (res.parsed.email) setFormEmail(res.parsed.email);
+      if (res.parsed.email_type && !formEmailType) {
+        setFormEmailType(res.parsed.email_type);
+      }
+      if (!formName && res.parsed.email) {
+        setFormName(res.parsed.email.split("@")[0]);
+      }
+      setQuickCredLine("");
+      onToast(`已识别为 ${MAILBOX_LABELS[res.parsed.mailbox_mode]} 并自动填充`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "未能识别该凭据格式");
+    }
+  };
+
+  useEffect(() => {
+    if (!mailAccount || !mailAutoRefresh) return;
+    const timer = setInterval(() => {
+      fetchMailbox(mailAccount, mailLimit);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [mailAccount, mailAutoRefresh, mailLimit]);
+
   const openMailbox = (acc: Account) => {
     setMailAccount(acc);
     setMailSearch("");
+    setMailAutoRefresh(false);
     fetchMailbox(acc, mailLimit);
   };
 
@@ -493,8 +541,34 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
               {/* Structured Read-only Mailbox Viewer Config */}
               <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 space-y-2.5">
                 <label className="block text-xs font-semibold text-slate-700">
-                  只读收件箱集成（查看新邮件与历史邮件）
+                  只读收件箱集成（查看新邮件、历史邮件与验证码）
                 </label>
+
+                {/* One-line credential quick-fill */}
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={quickCredLine}
+                    onChange={(e) => setQuickCredLine(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleParseCredentialLine();
+                      }
+                    }}
+                    placeholder="一键粘贴解析：email----pass----clientId----refreshToken 或 email----https://..."
+                    className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-mono focus:border-emerald-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!quickCredLine.trim()}
+                    onClick={handleParseCredentialLine}
+                    className="shrink-0 rounded-lg bg-slate-800 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-slate-700 disabled:opacity-40"
+                  >
+                    识别填充
+                  </button>
+                </div>
+
                 <select
                   value={formMailboxMode}
                   onChange={(e) => {
@@ -506,8 +580,12 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                 >
                   <option value="none">不启用</option>
                   <option value="imap">标准 IMAP（Gmail / Outlook / iCloud / QQ / 163 / 自建）</option>
+                  <option value="gmail_oauth">Gmail OAuth2（Google Refresh Token + 垃圾箱扫描）</option>
                   <option value="graph_oauth">Microsoft Graph OAuth2（Outlook / Hotmail）</option>
                   <option value="cfworker">Cloudflare Email Worker（自建域名邮箱 API）</option>
+                  <option value="icloud_url">iCloud 转发收件链接（HTML 页面 / JSON API 渠道）</option>
+                  <option value="remail">ReMail 收件服务（remail.best / 自定义地址）</option>
+                  <option value="smailr">Smailr 收件服务（smailr.com / API Key）</option>
                   <option value="http_json">通用 HTTP JSON 接口（适配任意自定义邮箱 API）</option>
                 </select>
 
@@ -562,6 +640,52 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                         className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                       />
                     </div>
+                    <label className="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={mbCfg.include_spam !== false}
+                        onChange={(e) => setCfgField("include_spam", e.target.checked)}
+                        className="h-3.5 w-3.5 rounded text-emerald-600"
+                      />
+                      同时扫描垃圾邮件夹（Junk / Spam）防止漏收验证码
+                    </label>
+                  </div>
+                )}
+
+                {formMailboxMode === "gmail_oauth" && (
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={String(mbCfg.client_id || "")}
+                        onChange={(e) => setCfgField("client_id", e.target.value)}
+                        placeholder="Google OAuth Client ID"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      />
+                      <input
+                        type="password"
+                        value={String(mbCfg.client_secret || "")}
+                        onChange={(e) => setCfgField("client_secret", e.target.value)}
+                        placeholder="Google OAuth Client Secret"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={String(mbCfg.refresh_token || "")}
+                      onChange={(e) => setCfgField("refresh_token", e.target.value)}
+                      placeholder="Gmail OAuth2 Refresh Token"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                    />
+                    <label className="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={mbCfg.include_spam !== false}
+                        onChange={(e) => setCfgField("include_spam", e.target.checked)}
+                        className="h-3.5 w-3.5 rounded text-emerald-600"
+                      />
+                      包含垃圾箱邮件 (includeSpamTrash)
+                    </label>
                   </div>
                 )}
 
@@ -571,14 +695,14 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                       type="text"
                       value={String(mbCfg.client_id || "")}
                       onChange={(e) => setCfgField("client_id", e.target.value)}
-                      placeholder="Microsoft Client ID"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      placeholder="Microsoft Client ID（留空自动使用默认公共 Client ID）"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
                     />
                     <textarea
                       rows={2}
                       value={String(mbCfg.refresh_token || "")}
                       onChange={(e) => setCfgField("refresh_token", e.target.value)}
-                      placeholder="OAuth2 Refresh Token"
+                      placeholder="OAuth2 Refresh Token（支持轮换自动更新）"
                       className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
                     />
                     <select
@@ -622,6 +746,65 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                   </div>
                 )}
 
+                {formMailboxMode === "icloud_url" && (
+                  <div className="space-y-2 pt-1">
+                    <input
+                      type="url"
+                      value={String(mbCfg.receive_url || "")}
+                      onChange={(e) => setCfgField("receive_url", e.target.value)}
+                      placeholder="iCloud 转发收件链接 (https://...，兼容 HTML 与 JSON 接口)"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                    />
+                  </div>
+                )}
+
+                {formMailboxMode === "remail" && (
+                  <div className="space-y-2 pt-1">
+                    <input
+                      type="password"
+                      value={String(mbCfg.service_token || "")}
+                      onChange={(e) => setCfgField("service_token", e.target.value)}
+                      placeholder="ReMail Service Token"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                    />
+                    <input
+                      type="url"
+                      value={String(mbCfg.base_url || "")}
+                      onChange={(e) => setCfgField("base_url", e.target.value)}
+                      placeholder="服务地址（留空默认 https://remail.best）"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                )}
+
+                {formMailboxMode === "smailr" && (
+                  <div className="space-y-2 pt-1">
+                    <input
+                      type="password"
+                      value={String(mbCfg.api_key || "")}
+                      onChange={(e) => setCfgField("api_key", e.target.value)}
+                      placeholder="Smailr API Key"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={String(mbCfg.mailbox_id || "")}
+                        onChange={(e) => setCfgField("mailbox_id", e.target.value)}
+                        placeholder="Mailbox ID（留空按邮箱自动匹配）"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                      />
+                      <input
+                        type="url"
+                        value={String(mbCfg.base_url || "")}
+                        onChange={(e) => setCfgField("base_url", e.target.value)}
+                        placeholder="服务地址（默认 https://smailr.com）"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {formMailboxMode === "http_json" && (
                   <div className="space-y-2 pt-1">
                     <input
@@ -650,7 +833,6 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                   </div>
                 )}
               </div>
-
             </ScrollFadeArea>
             <div className="shrink-0 flex gap-2 px-5 py-3.5 border-t border-slate-100 bg-white z-20">
               <button
@@ -789,6 +971,22 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
               </select>
               <button
                 type="button"
+                onClick={() => setMailAutoRefresh((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
+                  mailAutoRefresh
+                    ? "border-emerald-500 bg-emerald-50 text-emerald-700"
+                    : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    mailAutoRefresh ? "bg-emerald-500 animate-pulse" : "bg-slate-300"
+                  }`}
+                />
+                {mailAutoRefresh ? "自动刷新中(5s)" : "自动刷新"}
+              </button>
+              <button
+                type="button"
                 onClick={() => fetchMailbox(mailAccount, mailLimit)}
                 disabled={mailLoading}
                 className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
@@ -829,8 +1027,13 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                           />
                         )}
                       </div>
-                      <div className="text-xs text-slate-500">
-                        {m.from} · {m.date}
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                        <span>{m.from} · {m.date}</span>
+                        {m.folder && m.folder !== "INBOX" && (
+                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
+                            {m.folder}
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-slate-600 whitespace-pre-wrap break-words bg-slate-50 rounded-lg p-2.5">
                         {m.body || m.snippet}

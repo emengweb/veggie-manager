@@ -7,7 +7,7 @@ import {
   generatePlanSlotsForRange,
 } from "../src/server/calendar";
 import { createApp } from "../src/server/app";
-import { extractVerificationCode, stripHtml } from "../src/server/mail";
+import { extractOtpFromJsonPayload, extractVerificationCode, parseMailboxCredentialLine, stripHtml } from "../src/server/mail";
 
 describe("Calendar & Suitability Engine", () => {
   test("calculates next-month anchor precise to the minute with end-of-month clamping", () => {
@@ -389,5 +389,33 @@ describe("Read-only Mailbox Helpers", () => {
     expect(extractVerificationCode("您的验证码：739201，5分钟内有效")).toBe("739201");
     expect(extractVerificationCode("No numbers here")).toBeUndefined();
     expect(stripHtml("<div><p>Hello&nbsp;<b>World</b></p></div>")).toBe("Hello World");
+  });
+
+  test("parses Outlook OAuth & iCloud URL credential lines and extracts JSON OTPs safely", () => {
+    // 4-part Outlook OAuth with swapped GUID/refresh_token positions
+    const swapped = parseMailboxCredentialLine(
+      "user@outlook.com----pass123----M.C519_BL2.token_value----9e5f94bc-e8a4-4e73-b8be-63364c29d753"
+    );
+    expect(swapped?.mailbox_mode).toBe("graph_oauth");
+    expect(swapped?.email).toBe("user@outlook.com");
+    expect(swapped?.mailbox_config.client_id).toBe("9e5f94bc-e8a4-4e73-b8be-63364c29d753");
+    expect(swapped?.mailbox_config.refresh_token).toBe("M.C519_BL2.token_value");
+
+    // 3-part Outlook OAuth fallback client_id
+    const threePart = parseMailboxCredentialLine("foo@hotmail.com---pwd---M.C123_refresh");
+    expect(threePart?.mailbox_mode).toBe("graph_oauth");
+    expect(threePart?.mailbox_config.refresh_token).toBe("M.C123_refresh");
+
+    // iCloud URL line drops trailing fields cleanly
+    const icloud = parseMailboxCredentialLine(
+      "demo@icloud.com----https://mail.example.com/inbox?auth=abc----extra----2fa"
+    );
+    expect(icloud?.mailbox_mode).toBe("icloud_url");
+    expect(icloud?.email).toBe("demo@icloud.com");
+    expect(icloud?.mailbox_config.receive_url).toBe("https://mail.example.com/inbox?auth=abc");
+
+    // JSON OTP extraction ignores id and no_code
+    expect(extractOtpFromJsonPayload({ id: 123456, code: "no_code" })).toBeUndefined();
+    expect(extractOtpFromJsonPayload({ data: { verification_code: "829401" } })).toBe("829401");
   });
 });

@@ -1,7 +1,16 @@
 export type CycleMode = "monthly_anchor" | "fixed_30d";
 export type CycleStatus = "active" | "renewed" | "expired" | "cancelled";
 export type SuitabilityLevel = "suitable" | "caution" | "unsuitable";
-export type MailboxMode = "none" | "imap" | "graph_oauth" | "cfworker" | "http_json";
+export type MailboxMode =
+  | "none"
+  | "imap"
+  | "gmail_oauth"
+  | "graph_oauth"
+  | "cfworker"
+  | "icloud_url"
+  | "remail"
+  | "smailr"
+  | "http_json";
 export type PlanRangeType = "current_month" | "next_30d" | "next_month";
 export type PlanClearScope = "from_today" | "month" | "all";
 
@@ -40,7 +49,7 @@ export interface Account {
   status: string; // active | archived
   notes: string;
   mailbox_mode: MailboxMode;
-  mailbox_config: string; // JSON string (IMAP host/port/user/pass or HTTP URL/token)
+  mailbox_config: string; // JSON string (provider-specific read-only config)
   created_at: string;
   updated_at: string;
   active_cycle_count?: number;
@@ -130,4 +139,5 @@ export interface MailMessage {
   snippet: string;
   body: string;
   code?: string;
+  folder?: string;
 }

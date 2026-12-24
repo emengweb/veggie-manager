@@ -31,7 +31,7 @@ import {
   sendTelegramNotification,
   sendWebhookNotification,
 } from "./notifications";
-import { fetchAccountMessages } from "./mail";
+import { fetchAccountMessages, parseMailboxCredentialLine } from "./mail";
 import type { Account, Cycle, CycleMode, PlanClearScope, PlanRangeType, QuickLink, Tag } from "./types";
 
 const SESSION_COOKIE = "vm_session";
@@ -1012,6 +1012,19 @@ export function createApp(db: Database): Hono {
     return c.json({ ok: true, created_count: created.length, created, errors });
   });
 
+  // Parse one-line mailbox credential into structured read-only config
+  app.post("/api/accounts/parse-mailbox-line", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { line?: string };
+    const parsed = parseMailboxCredentialLine(body.line || "");
+    if (!parsed) {
+      return c.json(
+        { error: "未识别为支持的邮箱凭据格式（支持 Outlook OAuth 3/4段或 iCloud 转发链接）" },
+        400
+      );
+    }
+    return c.json({ parsed });
+  });
+
   // Read-only mailbox viewer for an account
   app.get("/api/accounts/:id/messages", async (c) => {
     const id = Number(c.req.param("id"));
@@ -1023,12 +1036,19 @@ export function createApp(db: Database): Hono {
       return c.json({
         configured: false,
         messages: [],
-        message: "该账号尚未配置只读收件箱（支持 IMAP 或自定义 HTTP JSON 接口）",
+        message: "该账号尚未配置只读收件箱",
       });
     }
     try {
-      const limit = Math.min(50, Math.max(1, Number(c.req.query("limit")) || 15));
-      const messages = await fetchAccountMessages(account, limit);
+      const limit = Math.min(50, Math.max(1, Number(c.req.query("limit")) || 20));
+      const messages = await fetchAccountMessages(account, {
+        limit,
+        onConfigUpdate: (updatedCfg) => {
+          db.prepare(
+            `UPDATE accounts SET mailbox_config = ?, updated_at = datetime('now') WHERE id = ?`
+          ).run(JSON.stringify(updatedCfg), id);
+        },
+      });
       return c.json({ configured: true, messages });
     } catch (err) {
       return c.json(
