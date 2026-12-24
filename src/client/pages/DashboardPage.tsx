@@ -14,6 +14,7 @@ import {
 import type { Cycle, SuitabilityEvaluation } from "../../server/types";
 import { apiFetch, formatMoney } from "../api";
 import { CopyChip } from "../components/CopyChip";
+import { QuickLinksCard } from "../components/QuickLinksCard";
 
 interface DashboardData {
   now: { date: string; time: string; dateTime: string };
@@ -150,6 +151,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Custom Quick Links */}
+      <QuickLinksCard refreshKey={refreshKey} onToast={onToast} />
 
       {/* Finance Summary: 7d & 30d */}
       <div className="flex items-center justify-between">

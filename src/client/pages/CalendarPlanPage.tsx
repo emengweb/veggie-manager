@@ -17,6 +17,7 @@ import type {
   SuitabilityEvaluation,
 } from "../../server/types";
 import { apiFetch } from "../api";
+import { ScrollFadeArea } from "../components/ScrollFadeArea";
 
 interface CalendarDayCell {
   date: string;
@@ -506,13 +507,14 @@ export const CalendarPlanPage: React.FC<CalendarPlanPageProps> = ({
       {/* Clear Slots Modal */}
       {showClearModal && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4">
-          <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-white p-5 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
+          <div className="w-full sm:max-w-md max-h-[90vh] flex flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white shadow-xl">
+            <div className="shrink-0 flex items-center justify-between px-5 pt-5 pb-3 border-b border-slate-100 bg-white z-20">
               <h3 className="text-base font-semibold text-slate-900 flex items-center gap-1.5">
                 <Eraser className="h-4 w-4 text-rose-500" />
                 清理计划种菜槽位
               </h3>
               <button
+                type="button"
                 onClick={() => setShowClearModal(false)}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
               >
@@ -520,7 +522,7 @@ export const CalendarPlanPage: React.FC<CalendarPlanPageProps> = ({
               </button>
             </div>
 
-            <div className="space-y-2.5">
+            <ScrollFadeArea className="flex-1" scrollClassName="px-5 py-4 space-y-2.5">
               <label
                 className={`block rounded-xl border p-3 cursor-pointer transition ${
                   clearScope === "from_today"
@@ -601,9 +603,9 @@ export const CalendarPlanPage: React.FC<CalendarPlanPageProps> = ({
                   清空数据库中的全部历史与未来计划槽位（不影响已种菜记录）。
                 </p>
               </label>
-            </div>
+            </ScrollFadeArea>
 
-            <div className="flex gap-2 pt-1">
+            <div className="shrink-0 flex gap-2 px-5 py-3.5 border-t border-slate-100 bg-white z-20">
               <button
                 type="button"
                 onClick={() => setShowClearModal(false)}

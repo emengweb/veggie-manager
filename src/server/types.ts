@@ -19,6 +19,17 @@ export interface Tag {
   created_at: string;
 }
 
+export interface QuickLink {
+  id: number;
+  title: string;
+  url: string;
+  tags: string[];
+  notes: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Account {
   id: number;
   code: string; // e.g. #001

@@ -7,6 +7,7 @@ import {
   fromDateTimeInput,
   nowDateTimeMinute,
 } from "../api";
+import { ScrollFadeArea } from "./ScrollFadeArea";
 
 interface SellModalProps {
   cycle: Cycle;
@@ -56,12 +57,16 @@ export const SellModal: React.FC<SellModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4">
-      <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-white p-5 shadow-xl">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-base font-semibold text-slate-900">
+      <form
+        onSubmit={handleSubmit}
+        className="w-full sm:max-w-md max-h-[90vh] flex flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white shadow-xl"
+      >
+        <div className="shrink-0 flex items-center justify-between px-5 pt-5 pb-3 border-b border-slate-100 bg-white z-20">
+          <h3 className="text-base font-semibold text-slate-900 truncate pr-2">
             标记售出 · {cycle.account_code} {cycle.account_name}
           </h3>
           <button
+            type="button"
             onClick={onClose}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
           >
@@ -69,7 +74,10 @@ export const SellModal: React.FC<SellModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <ScrollFadeArea
+          className="flex-1"
+          scrollClassName="px-5 py-4 space-y-4"
+        >
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1">
               售出价格 ({currencySymbol})
@@ -109,25 +117,25 @@ export const SellModal: React.FC<SellModalProps> = ({
               className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-emerald-500 focus:outline-none"
             />
           </div>
+        </ScrollFadeArea>
 
-          <div className="flex gap-2 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex-1 rounded-xl border border-slate-200 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              取消
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="flex-1 rounded-xl bg-emerald-600 py-2.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
-            >
-              {saving ? "保存中..." : "确认售出"}
-            </button>
-          </div>
-        </form>
-      </div>
+        <div className="shrink-0 flex gap-2 px-5 py-3.5 border-t border-slate-100 bg-white z-20">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex-1 rounded-xl border border-slate-200 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="flex-1 rounded-xl bg-emerald-600 py-2.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+          >
+            {saving ? "保存中..." : "确认售出"}
+          </button>
+        </div>
+      </form>
     </div>
   );
 };

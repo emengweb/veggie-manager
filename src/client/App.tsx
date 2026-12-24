@@ -342,6 +342,7 @@ export const App: React.FC = () => {
           nextCode={nextCode}
           tags={tags}
           settings={settings}
+          onTagsChanged={loadSharedData}
           onClose={() => {
             setPlantModalOpen(false);
             setEditingCycle(null);

@@ -1,5 +1,12 @@
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Sprout, X, XCircle } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Plus,
+  Sprout,
+  X,
+  XCircle,
+} from "lucide-react";
 import type {
   Account,
   AppSettings,
@@ -14,6 +21,16 @@ import {
   fromDateTimeInput,
   nowDateTimeMinute,
 } from "../api";
+import { ScrollFadeArea } from "./ScrollFadeArea";
+
+const TAG_COLOR_PRESETS = [
+  "#10b981",
+  "#3b82f6",
+  "#8b5cf6",
+  "#f59e0b",
+  "#ec4899",
+  "#64748b",
+];
 
 interface PlantModalProps {
   initialDate?: string; // YYYY-MM-DD (optional, from calendar click)
@@ -22,6 +39,7 @@ interface PlantModalProps {
   nextCode: string;
   tags: Tag[];
   settings: AppSettings;
+  onTagsChanged?: () => void;
   onClose: () => void;
   onSuccess: () => void;
   onToast: (msg: string) => void;
@@ -34,6 +52,7 @@ export const PlantModal: React.FC<PlantModalProps> = ({
   nextCode,
   tags,
   settings,
+  onTagsChanged,
   onClose,
   onSuccess,
   onToast,
@@ -86,9 +105,20 @@ export const PlantModal: React.FC<PlantModalProps> = ({
   const [soldAt, setSoldAt] = useState(
     formatLocalDateTimeInput(editingCycle?.sold_at || defaultNow)
   );
+
+  // Local tags list synced with props + inline custom tag creation
+  const [localTags, setLocalTags] = useState<Tag[]>(tags);
+  useEffect(() => {
+    setLocalTags(tags);
+  }, [tags]);
+
   const [selectedTags, setSelectedTags] = useState<number[]>(
     editingCycle?.tags?.map((t) => t.id) || []
   );
+  const [customTagName, setCustomTagName] = useState("");
+  const [customTagColor, setCustomTagColor] = useState(TAG_COLOR_PRESETS[0]);
+  const [creatingTag, setCreatingTag] = useState(false);
+
   const [notes, setNotes] = useState(editingCycle?.notes || "");
   const [evaluation, setEvaluation] = useState<SuitabilityEvaluation | null>(
     null
@@ -116,6 +146,39 @@ export const PlantModal: React.FC<PlantModalProps> = ({
     setSelectedTags((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
+  };
+
+  const handleAddCustomTag = async () => {
+    const name = customTagName.trim();
+    if (!name || creatingTag) return;
+
+    const existing = localTags.find(
+      (t) => t.name.toLowerCase() === name.toLowerCase()
+    );
+    if (existing) {
+      if (!selectedTags.includes(existing.id)) {
+        setSelectedTags((prev) => [...prev, existing.id]);
+      }
+      setCustomTagName("");
+      return;
+    }
+
+    setCreatingTag(true);
+    try {
+      const res = await apiFetch<{ tag: Tag }>("/api/tags", {
+        method: "POST",
+        body: JSON.stringify({ name, color: customTagColor }),
+      });
+      setLocalTags((prev) => [...prev, res.tag]);
+      setSelectedTags((prev) => [...prev, res.tag.id]);
+      setCustomTagName("");
+      onTagsChanged?.();
+      onToast(`已创建并选中标签「${res.tag.name}」`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "创建标签失败");
+    } finally {
+      setCreatingTag(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -167,8 +230,12 @@ export const PlantModal: React.FC<PlantModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4">
-      <div className="w-full sm:max-w-lg max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-white p-5 shadow-xl">
-        <div className="flex items-center justify-between mb-4 sticky top-0 bg-white pb-2 border-b border-slate-100">
+      <form
+        onSubmit={handleSubmit}
+        className="w-full sm:max-w-lg max-h-[92vh] flex flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-white shadow-xl"
+      >
+        {/* Fixed Header (never leaks scrolled content) */}
+        <div className="shrink-0 flex items-center justify-between px-5 pt-5 pb-3 border-b border-slate-100 bg-white z-20">
           <div className="flex items-center gap-2">
             <Sprout className="h-5 w-5 text-emerald-600" />
             <h3 className="text-base font-semibold text-slate-900">
@@ -176,6 +243,7 @@ export const PlantModal: React.FC<PlantModalProps> = ({
             </h3>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
           >
@@ -183,7 +251,11 @@ export const PlantModal: React.FC<PlantModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        {/* Scrollable Body with Top/Bottom Fade Masks */}
+        <ScrollFadeArea
+          className="flex-1"
+          scrollClassName="px-5 py-4 space-y-4"
+        >
           {!isEdit && (
             <div className="rounded-xl bg-slate-50 p-3 space-y-3">
               <div className="flex gap-2">
@@ -394,13 +466,13 @@ export const PlantModal: React.FC<PlantModalProps> = ({
             </div>
           </div>
 
-          {/* Tags */}
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1.5">
-              标签
+          {/* Tags with inline custom tag creation */}
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-slate-700">
+              标签（支持自定义）
             </label>
-            <div className="flex flex-wrap gap-2">
-              {tags.map((t) => {
+            <div className="flex flex-wrap gap-1.5">
+              {localTags.map((t) => {
                 const active = selectedTags.includes(t.id);
                 return (
                   <button
@@ -418,6 +490,47 @@ export const PlantModal: React.FC<PlantModalProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 border border-slate-200/80 p-2">
+              <input
+                type="text"
+                value={customTagName}
+                onChange={(e) => setCustomTagName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddCustomTag();
+                  }
+                }}
+                placeholder="输入新标签名（如：长期客户）"
+                className="flex-1 min-w-[130px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs focus:border-emerald-500 focus:outline-none"
+              />
+              <div className="flex items-center gap-1">
+                {TAG_COLOR_PRESETS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setCustomTagColor(c)}
+                    title={c}
+                    className={`h-4 w-4 rounded-full transition ${
+                      customTagColor === c
+                        ? "ring-2 ring-offset-1 ring-slate-700 scale-110"
+                        : "opacity-75 hover:opacity-100"
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+              </div>
+              <button
+                type="button"
+                disabled={!customTagName.trim() || creatingTag}
+                onClick={handleAddCustomTag}
+                className="inline-flex items-center gap-0.5 rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                添加
+              </button>
             </div>
           </div>
 
@@ -476,25 +589,26 @@ export const PlantModal: React.FC<PlantModalProps> = ({
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
             />
           </div>
+        </ScrollFadeArea>
 
-          <div className="flex gap-2 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex-1 rounded-xl border border-slate-200 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              取消
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="flex-1 rounded-xl bg-emerald-600 py-2.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
-            >
-              {saving ? "保存中..." : isEdit ? "保存修改" : "确认种菜"}
-            </button>
-          </div>
-        </form>
-      </div>
+        {/* Fixed Footer */}
+        <div className="shrink-0 flex gap-2 px-5 py-3.5 border-t border-slate-100 bg-white z-20">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex-1 rounded-xl border border-slate-200 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="flex-1 rounded-xl bg-emerald-600 py-2.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+          >
+            {saving ? "保存中..." : isEdit ? "保存修改" : "确认种菜"}
+          </button>
+        </div>
+      </form>
     </div>
   );
 };

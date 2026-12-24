@@ -319,6 +319,67 @@ describe("API Integration (Auth, Accounts, Cycles, Renew, Sell, Finance)", () =>
     });
     expect(clearAllRes.status).toBe(200);
     expect(((await clearAllRes.json()) as { deleted_count: number }).deleted_count).toBe(1);
+
+    // Quick links CRUD with custom tags
+    const qlCreateRes = await app.request("/api/quick-links", {
+      method: "POST",
+      headers: authedHeaders,
+      body: JSON.stringify({
+        title: "ChatGPT 控制台",
+        url: "chatgpt.com",
+        tags: ["平台", "工具", "平台"],
+        notes: "日常管理入口",
+      }),
+    });
+    expect(qlCreateRes.status).toBe(201);
+    const qlCreated = (
+      (await qlCreateRes.json()) as {
+        link: { id: number; title: string; url: string; tags: string[] };
+      }
+    ).link;
+    expect(qlCreated.url).toBe("https://chatgpt.com/");
+    expect(qlCreated.tags).toEqual(["平台", "工具"]);
+
+    const qlUpdateRes = await app.request(`/api/quick-links/${qlCreated.id}`, {
+      method: "PUT",
+      headers: authedHeaders,
+      body: JSON.stringify({
+        title: "ChatGPT Business",
+        tags: ["平台", "高频"],
+      }),
+    });
+    expect(qlUpdateRes.status).toBe(200);
+    const qlUpdated = (
+      (await qlUpdateRes.json()) as {
+        link: { title: string; tags: string[] };
+      }
+    ).link;
+    expect(qlUpdated.title).toBe("ChatGPT Business");
+    expect(qlUpdated.tags).toEqual(["平台", "高频"]);
+
+    const qlListRes = await app.request("/api/quick-links", {
+      headers: authedHeaders,
+    });
+    const qlListJson = (await qlListRes.json()) as {
+      links: { id: number }[];
+      all_tags: string[];
+    };
+    expect(qlListJson.links.length).toBe(1);
+    expect(qlListJson.all_tags).toEqual(["平台", "高频"]);
+
+    // Reject unsafe URL scheme
+    const qlBadRes = await app.request("/api/quick-links", {
+      method: "POST",
+      headers: authedHeaders,
+      body: JSON.stringify({ title: "Bad", url: "javascript:alert(1)" }),
+    });
+    expect(qlBadRes.status).toBe(400);
+
+    const qlDelRes = await app.request(`/api/quick-links/${qlCreated.id}`, {
+      method: "DELETE",
+      headers: authedHeaders,
+    });
+    expect(qlDelRes.status).toBe(200);
   });
 });
 

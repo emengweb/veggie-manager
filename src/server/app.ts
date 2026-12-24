@@ -32,7 +32,7 @@ import {
   sendWebhookNotification,
 } from "./notifications";
 import { fetchAccountMessages } from "./mail";
-import type { Account, Cycle, CycleMode, PlanClearScope, PlanRangeType, Tag } from "./types";
+import type { Account, Cycle, CycleMode, PlanClearScope, PlanRangeType, QuickLink, Tag } from "./types";
 
 const SESSION_COOKIE = "vm_session";
 const SESSION_DAYS = 30;
@@ -81,6 +81,69 @@ function syncCycleTags(db: Database, cycleId: number, tagIds?: number[]) {
       insert.run(cycleId, tid);
     }
   }
+}
+
+
+function normalizeQuickLinkUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function normalizeLinkTags(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of input) {
+    const cleaned = String(item || "").trim();
+    if (cleaned && !seen.has(cleaned)) {
+      seen.add(cleaned);
+      result.push(cleaned);
+    }
+  }
+  return result;
+}
+
+function parseQuickLinkRow(row: {
+  id: number;
+  title: string;
+  url: string;
+  tags: string;
+  notes: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}): QuickLink {
+  let tags: string[] = [];
+  try {
+    const parsed = JSON.parse(row.tags || "[]");
+    if (Array.isArray(parsed)) {
+      tags = parsed.map((t) => String(t).trim()).filter(Boolean);
+    }
+  } catch {
+    tags = [];
+  }
+  return {
+    id: row.id,
+    title: row.title,
+    url: row.url,
+    tags,
+    notes: row.notes || "",
+    sort_order: row.sort_order || 0,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
 }
 
 export function createApp(db: Database): Hono {
@@ -594,6 +657,146 @@ export function createApp(db: Database): Hono {
       return c.json({ error: "预置系统标签不可删除" }, 400);
     }
     db.prepare(`DELETE FROM tags WHERE id = ?`).run(id);
+    return c.json({ ok: true });
+  });
+
+  // Quick Links CRUD (custom links with custom tags)
+  app.get("/api/quick-links", (c) => {
+    const rows = db
+      .prepare(
+        `SELECT * FROM quick_links ORDER BY sort_order ASC, id ASC`
+      )
+      .all() as {
+      id: number;
+      title: string;
+      url: string;
+      tags: string;
+      notes: string;
+      sort_order: number;
+      created_at: string;
+      updated_at: string;
+    }[];
+    const links = rows.map(parseQuickLinkRow);
+    const tagSet = new Set<string>();
+    for (const l of links) {
+      for (const t of l.tags) tagSet.add(t);
+    }
+    return c.json({ links, all_tags: Array.from(tagSet) });
+  });
+
+  app.post("/api/quick-links", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      title?: string;
+      url?: string;
+      tags?: string[];
+      notes?: string;
+      sort_order?: number;
+    };
+    const title = (body.title || "").trim();
+    if (!title) return c.json({ error: "链接名称不能为空" }, 400);
+    const normalizedUrl = normalizeQuickLinkUrl(body.url || "");
+    if (!normalizedUrl) {
+      return c.json({ error: "请输入有效的 http/https 链接地址" }, 400);
+    }
+    const tags = normalizeLinkTags(body.tags);
+    const notes = (body.notes || "").trim();
+    const sortOrder = Number.isFinite(Number(body.sort_order))
+      ? Number(body.sort_order)
+      : 0;
+
+    const info = db
+      .prepare(
+        `INSERT INTO quick_links (title, url, tags, notes, sort_order)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(title, normalizedUrl, JSON.stringify(tags), notes, sortOrder);
+
+    const row = db
+      .prepare(`SELECT * FROM quick_links WHERE id = ?`)
+      .get(info.lastInsertRowid) as {
+      id: number;
+      title: string;
+      url: string;
+      tags: string;
+      notes: string;
+      sort_order: number;
+      created_at: string;
+      updated_at: string;
+    };
+
+    return c.json({ link: parseQuickLinkRow(row) }, 201);
+  });
+
+  app.put("/api/quick-links/:id", async (c) => {
+    const id = Number(c.req.param("id"));
+    const existing = db
+      .prepare(`SELECT * FROM quick_links WHERE id = ?`)
+      .get(id) as {
+      id: number;
+      title: string;
+      url: string;
+      tags: string;
+      notes: string;
+      sort_order: number;
+      created_at: string;
+      updated_at: string;
+    } | null;
+    if (!existing) return c.json({ error: "链接不存在" }, 404);
+
+    const body = (await c.req.json().catch(() => ({}))) as {
+      title?: string;
+      url?: string;
+      tags?: string[];
+      notes?: string;
+      sort_order?: number;
+    };
+    const title =
+      body.title !== undefined ? body.title.trim() : existing.title;
+    if (!title) return c.json({ error: "链接名称不能为空" }, 400);
+
+    const normalizedUrl =
+      body.url !== undefined
+        ? normalizeQuickLinkUrl(body.url)
+        : existing.url;
+    if (!normalizedUrl) {
+      return c.json({ error: "请输入有效的 http/https 链接地址" }, 400);
+    }
+
+    const tags =
+      body.tags !== undefined
+        ? JSON.stringify(normalizeLinkTags(body.tags))
+        : existing.tags;
+    const notes =
+      body.notes !== undefined ? body.notes.trim() : existing.notes;
+    const sortOrder =
+      body.sort_order !== undefined && Number.isFinite(Number(body.sort_order))
+        ? Number(body.sort_order)
+        : existing.sort_order;
+
+    db.prepare(
+      `UPDATE quick_links
+       SET title = ?, url = ?, tags = ?, notes = ?, sort_order = ?, updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(title, normalizedUrl, tags, notes, sortOrder, id);
+
+    const updated = db
+      .prepare(`SELECT * FROM quick_links WHERE id = ?`)
+      .get(id) as {
+      id: number;
+      title: string;
+      url: string;
+      tags: string;
+      notes: string;
+      sort_order: number;
+      created_at: string;
+      updated_at: string;
+    };
+    return c.json({ link: parseQuickLinkRow(updated) });
+  });
+
+  app.delete("/api/quick-links/:id", (c) => {
+    const id = Number(c.req.param("id"));
+    db.prepare(`DELETE FROM quick_links WHERE id = ?`).run(id);
     return c.json({ ok: true });
   });
 
