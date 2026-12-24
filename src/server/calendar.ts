@@ -255,6 +255,21 @@ export interface PlanGenerationResult {
   slots: PlantingSlot[];
 }
 
+function isPlantDateOffDay(
+  dateStr: string,
+  holidays: Map<string, HolidayEntry>,
+  settings: AppSettings
+): boolean {
+  const h = holidays.get(dateStr);
+  if (h) {
+    if (h.isOffDay) return true;
+    // Makeup workday (调休补班): only treat as off-day if policy says unsuitable
+    return settings.makeup_workday_policy === "unsuitable";
+  }
+  const wd = getWeekday(dateStr);
+  return wd === 0 || wd === 6;
+}
+
 export function generatePlanSlotsForRange(
   db: Database,
   options: {
@@ -311,13 +326,15 @@ export function generatePlanSlotsForRange(
     for (const [k, v] of map.entries()) plantedCounts.set(k, v);
   }
 
-  const candidates: {
+  type Candidate = {
     date: string;
     eval: SuitabilityEvaluation;
+    plantIsOff: boolean;
     planned: number;
     actual: number;
-  }[] = [];
+  };
 
+  const candidates: Candidate[] = [];
   for (const dateStr of dates) {
     const evaluation = evaluatePlantingDate(
       dateStr,
@@ -329,29 +346,75 @@ export function generatePlanSlotsForRange(
     candidates.push({
       date: dateStr,
       eval: evaluation,
+      plantIsOff: isPlantDateOffDay(dateStr, holidays, settings),
       planned: 0,
       actual: plantedCounts.get(dateStr) || 0,
     });
   }
 
-  const greenDays = candidates.filter((c) => c.eval.level === "suitable");
-  const yellowDays = candidates.filter((c) => c.eval.level === "caution");
-  const pool =
-    greenDays.length > 0 ? greenDays : yellowDays.length > 0 ? yellowDays : [];
+  // Tier 1: planting day is a workday AND expiry day is suitable (green)
+  const tier1 = candidates.filter(
+    (c) => !c.plantIsOff && c.eval.level === "suitable"
+  );
+  // Tier 2: planting day is a workday AND expiry day is caution (yellow, e.g. holiday buffer)
+  const tier2 = candidates.filter(
+    (c) => !c.plantIsOff && c.eval.level === "caution"
+  );
 
-  const remaining = Math.max(0, Math.floor(options.targetCount));
-  for (let i = 0; i < remaining; i++) {
-    if (pool.length === 0) break;
-    let best = pool[0];
-    let bestScore = best.eval.existing_expiry_count + best.planned;
-    for (const item of pool) {
-      const score = item.eval.existing_expiry_count + item.planned;
-      if (score < bestScore) {
-        best = item;
-        bestScore = score;
+  // Evenly distribute `count` slots across a chronologically sorted pool (stratified spacing)
+  const distributeEvenly = (pool: Candidate[], count: number) => {
+    if (pool.length === 0 || count <= 0) return;
+    const n = pool.length;
+    if (count <= n) {
+      // Pick `count` stratified buckets across [0, n-1], preferring lowest existing expiry load inside each bucket
+      for (let i = 0; i < count; i++) {
+        const bStart = Math.floor((i * n) / count);
+        const bEnd = Math.max(bStart + 1, Math.floor(((i + 1) * n) / count));
+        let best = pool[bStart];
+        let bestScore = best.eval.existing_expiry_count + best.planned;
+        for (let j = bStart + 1; j < bEnd; j++) {
+          const score = pool[j].eval.existing_expiry_count + pool[j].planned;
+          if (score < bestScore) {
+            best = pool[j];
+            bestScore = score;
+          }
+        }
+        best.planned += 1;
       }
+      return;
     }
-    best.planned += 1;
+
+    // count > n: give everyone the base share, then distribute remainder evenly
+    const base = Math.floor(count / n);
+    const rem = count % n;
+    for (const item of pool) {
+      item.planned += base;
+    }
+    if (rem > 0) {
+      distributeEvenly(pool, rem);
+    }
+  };
+
+  let remaining = Math.max(0, Math.floor(options.targetCount));
+  if (remaining > 0) {
+    if (tier1.length >= remaining) {
+      // Enough ideal green workdays: spread 1 per day evenly across the range
+      distributeEvenly(tier1, remaining);
+      remaining = 0;
+    } else if (tier1.length > 0 && tier1.length + tier2.length >= remaining) {
+      // Use all Tier 1 (1 each), then spread remaining evenly across Tier 2 workdays
+      for (const item of tier1) item.planned += 1;
+      remaining -= tier1.length;
+      distributeEvenly(tier2, remaining);
+      remaining = 0;
+    } else {
+      // Combine Tier 1 + Tier 2 (all valid workdays without red expiry) and spread evenly
+      const combined = candidates.filter(
+        (c) => !c.plantIsOff && c.eval.level !== "unsuitable"
+      );
+      distributeEvenly(combined, remaining);
+      remaining = 0;
+    }
   }
 
   const slots: PlantingSlot[] = candidates

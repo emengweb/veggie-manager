@@ -79,22 +79,22 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const adviceStyle =
     advice.level === "suitable"
       ? {
-          bg: "bg-gradient-to-br from-emerald-600 to-teal-700 text-white",
-          badge: "bg-white/20 text-white",
-          label: "今日适宜种菜",
+          iconBox: "bg-emerald-50 text-emerald-600 border-emerald-200/80",
+          pill: "bg-emerald-50 text-emerald-700 border-emerald-200/70",
+          label: "适宜种菜",
           icon: <CheckCircle2 className="h-5 w-5" />,
         }
       : advice.level === "caution"
         ? {
-            bg: "bg-gradient-to-br from-amber-500 to-orange-600 text-white",
-            badge: "bg-white/20 text-white",
-            label: "今日谨慎种菜（需确认）",
+            iconBox: "bg-amber-50 text-amber-600 border-amber-200/80",
+            pill: "bg-amber-50 text-amber-700 border-amber-200/70",
+            label: "谨慎确认",
             icon: <AlertTriangle className="h-5 w-5" />,
           }
         : {
-            bg: "bg-gradient-to-br from-rose-600 to-red-700 text-white",
-            badge: "bg-white/20 text-white",
-            label: "今日不宜种菜",
+            iconBox: "bg-rose-50 text-rose-600 border-rose-200/80",
+            pill: "bg-rose-50 text-rose-700 border-rose-200/70",
+            label: "不宜种菜",
             icon: <XCircle className="h-5 w-5" />,
           };
 
@@ -105,38 +105,47 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Hero: Today's Planting Advice */}
-      <div className={`rounded-2xl p-4 sm:p-5 shadow-sm ${adviceStyle.bg}`}>
+      {/* Compact Today's Planting Advice Card */}
+      <div className="rounded-2xl bg-white border border-slate-200/80 p-3.5 sm:p-4 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
-            <div className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold mb-2 bg-white/15">
+          <div className="flex items-start gap-3 min-w-0">
+            <div
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${adviceStyle.iconBox}`}
+              title={adviceStyle.label}
+            >
               {adviceStyle.icon}
-              <span>{adviceStyle.label}</span>
             </div>
-            <h2 className="text-lg sm:text-xl font-bold">
-              今日 {data.now.date} → 预计到期 {advice.expiry_date}（
-              {advice.expiry_weekday_label}）
-            </h2>
-            <div className="mt-1.5 space-y-0.5 text-xs sm:text-sm text-white/90">
-              {advice.reasons.map((r, idx) => (
-                <p key={idx}>• {r}</p>
-              ))}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${adviceStyle.pill}`}
+                >
+                  今日{adviceStyle.label}
+                </span>
+                <span className="text-xs sm:text-sm font-semibold text-slate-800">
+                  {data.now.date} → 到期 {advice.expiry_date}（
+                  {advice.expiry_weekday_label}）
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-slate-500 truncate sm:whitespace-normal">
+                {advice.reasons.join("；")}
+              </p>
             </div>
           </div>
 
-          <div className="flex gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => onPlantNow()}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 shadow-sm hover:bg-slate-50 active:scale-95 transition"
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-emerald-700 active:scale-95 transition"
             >
-              <Plus className="h-4 w-4 text-emerald-600" />
+              <Plus className="h-4 w-4" />
               立即种菜
             </button>
             <button
               onClick={() => onNavigate("calendar")}
-              className="inline-flex items-center justify-center rounded-xl bg-white/15 px-3.5 py-2.5 text-sm font-medium text-white hover:bg-white/25 transition"
+              className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-100 transition"
             >
-              看日历盘
+              日历盘
             </button>
           </div>
         </div>

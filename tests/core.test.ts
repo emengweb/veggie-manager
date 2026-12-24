@@ -120,6 +120,35 @@ describe("Calendar & Suitability Engine", () => {
     }
   });
 
+
+  test("never schedules planting slots on weekends or statutory holidays and spreads slots evenly", () => {
+    const db = createDatabase(":memory:");
+    const holidays = getHolidayMap(db);
+    // 2027-03 has plenty of green workdays; request 6 slots and verify even spacing & zero weekend/holiday planting
+    const res = generatePlanSlotsForRange(db, {
+      rangeType: "current_month",
+      baseMonth: "2027-03",
+      targetCount: 6,
+      fromTodayOnly: false,
+    });
+    expect(res.slots.length).toBe(6);
+    for (const slot of res.slots) {
+      expect(slot.planned_count).toBe(1);
+      const wd = new Date(`${slot.slot_date}T00:00:00Z`).getUTCDay();
+      const h = holidays.get(slot.slot_date);
+      expect(h?.isOffDay).not.toBe(true);
+      if (!h) {
+        expect(wd).not.toBe(0);
+        expect(wd).not.toBe(6);
+      }
+      expect(slot.suitability?.level).not.toBe("unsuitable");
+    }
+    // Check that slots span across the month (not clustered in first week)
+    const firstDay = Number(res.slots[0].slot_date.slice(8, 10));
+    const lastDay = Number(res.slots[res.slots.length - 1].slot_date.slice(8, 10));
+    expect(lastDay - firstDay).toBeGreaterThanOrEqual(15);
+  });
+
 describe("API Integration (Auth, Accounts, Cycles, Renew, Sell, Finance)", () => {
   test("full lifecycle end-to-end", async () => {
     process.env.ADMIN_USERNAME = "admin";
