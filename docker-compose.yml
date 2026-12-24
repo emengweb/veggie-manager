@@ -1,9 +1,10 @@
 services:
   veggie-manager:
     image: ghcr.io/emengweb/veggie-manager:latest
-    build:
-      context: .
-      dockerfile: Dockerfile
+    # 如需本地源码构建，取消下面三行注释后执行 docker compose up -d --build
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
     container_name: veggie-manager
     restart: unless-stopped
     ports:
