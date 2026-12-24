@@ -289,6 +289,8 @@ export async function fetchAccountMessages(
       return fetchSmailrMessages(config as SmailrConfig, account.email, limit);
     case "http_json":
       return fetchHttpJsonMessages(config as HttpJsonConfig, account.email, limit);
+    case "custom_url":
+      return [];
     default:
       return [];
   }

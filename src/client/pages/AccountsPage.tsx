@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   Edit3,
+  ExternalLink,
   Mail,
   Plus,
   RefreshCw,
@@ -43,7 +44,25 @@ const MAILBOX_LABELS: Record<MailboxMode, string> = {
   remail: "ReMail",
   smailr: "Smailr",
   http_json: "HTTP JSON",
+  custom_url: "自定义网址",
 };
+
+function getCustomMailboxUrl(acc: Account): string | null {
+  if (acc.mailbox_mode !== "custom_url") return null;
+  try {
+    const cfg = JSON.parse(acc.mailbox_config || "{}") as { url?: string };
+    const raw = (cfg.url || "").trim();
+    if (!raw) return null;
+    const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)
+      ? raw
+      : `https://${raw}`;
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
 
 export const AccountsPage: React.FC<AccountsPageProps> = ({
   refreshKey,
@@ -391,16 +410,33 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {acc.mailbox_mode !== "none" && (
+                  {acc.mailbox_mode === "custom_url" ? (
+                    (() => {
+                      const customUrl = getCustomMailboxUrl(acc);
+                      return customUrl ? (
+                        <a
+                          href={customUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="打开自定义收件网址"
+                          className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                        >
+                          <Mail className="h-3.5 w-3.5" />
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      ) : null;
+                    })()
+                  ) : acc.mailbox_mode !== "none" ? (
                     <button
+                      type="button"
                       onClick={() => openMailbox(acc)}
-                      title="只读查看邮件"
+                      title="查看最新邮件"
                       className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
                     >
                       <Mail className="h-3.5 w-3.5" />
                       收件箱
                     </button>
-                  )}
+                  ) : null}
                   <button
                     onClick={() => openEdit(acc)}
                     className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
@@ -541,7 +577,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
               {/* Structured Read-only Mailbox Viewer Config */}
               <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 space-y-2.5">
                 <label className="block text-xs font-semibold text-slate-700">
-                  只读收件箱集成（查看新邮件、历史邮件与验证码）
+                  邮箱接码 / 收件箱配置（选择类型并填写对应值）
                 </label>
 
                 {/* One-line credential quick-fill */}
@@ -587,6 +623,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                   <option value="remail">ReMail 收件服务（remail.best / 自定义地址）</option>
                   <option value="smailr">Smailr 收件服务（smailr.com / API Key）</option>
                   <option value="http_json">通用 HTTP JSON 接口（适配任意自定义邮箱 API）</option>
+                  <option value="custom_url">自定义网址（点击邮箱图标直接在新窗口打开网页）</option>
                 </select>
 
                 {formMailboxMode === "imap" && (
@@ -832,6 +869,21 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                     </div>
                   </div>
                 )}
+
+                {formMailboxMode === "custom_url" && (
+                  <div className="space-y-1.5 pt-1">
+                    <input
+                      type="text"
+                      value={String(mbCfg.url || "")}
+                      onChange={(e) => setCfgField("url", e.target.value)}
+                      placeholder="自定义收件/接码网址 (如 https://mail.example.com/inbox)"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                    />
+                    <p className="text-[11px] text-slate-500">
+                      保存后，在账号列表点击邮箱图标将在新窗口直接打开此网址。
+                    </p>
+                  </div>
+                )}
               </div>
             </ScrollFadeArea>
             <div className="shrink-0 flex gap-2 px-5 py-3.5 border-t border-slate-100 bg-white z-20">
@@ -1011,35 +1063,83 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                   暂无匹配邮件
                 </div>
               ) : (
-                <div className="divide-y divide-slate-100">
-                  {visibleMessages.map((m) => (
-                    <div key={m.id} className="py-3 space-y-1.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="font-semibold text-sm text-slate-900">
-                          {m.subject}
+                <div className="space-y-4">
+                  {/* Latest Email Highlight */}
+                  {(() => {
+                    const latest = visibleMessages[0];
+                    return (
+                      <div className="rounded-xl border border-emerald-200/90 bg-emerald-50/40 p-3.5 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <span className="shrink-0 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white">
+                              最新邮件
+                            </span>
+                            <span className="font-semibold text-sm text-slate-900">
+                              {latest.subject}
+                            </span>
+                          </div>
+                          {latest.code && (
+                            <CopyChip
+                              label={`验证码 ${latest.code}`}
+                              value={latest.code}
+                              onCopied={onToast}
+                              className="border-emerald-400 bg-white text-emerald-700 font-semibold shrink-0 shadow-2xs"
+                            />
+                          )}
                         </div>
-                        {m.code && (
-                          <CopyChip
-                            label={`验证码 ${m.code}`}
-                            value={m.code}
-                            onCopied={onToast}
-                            className="border-emerald-300 bg-emerald-50 text-emerald-700 shrink-0"
-                          />
-                        )}
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                          <span>{latest.from} · {latest.date}</span>
+                          {latest.folder && latest.folder !== "INBOX" && (
+                            <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
+                              {latest.folder}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-700 whitespace-pre-wrap break-words bg-white/90 border border-emerald-100 rounded-lg p-3 leading-relaxed">
+                          {latest.body || latest.snippet}
+                        </p>
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                        <span>{m.from} · {m.date}</span>
-                        {m.folder && m.folder !== "INBOX" && (
-                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
-                            {m.folder}
-                          </span>
-                        )}
+                    );
+                  })()}
+
+                  {/* Earlier Emails */}
+                  {visibleMessages.length > 1 && (
+                    <div>
+                      <div className="text-[11px] font-semibold text-slate-400 mb-1">
+                        历史邮件 ({visibleMessages.length - 1})
                       </div>
-                      <p className="text-xs text-slate-600 whitespace-pre-wrap break-words bg-slate-50 rounded-lg p-2.5">
-                        {m.body || m.snippet}
-                      </p>
+                      <div className="divide-y divide-slate-100">
+                        {visibleMessages.slice(1).map((m) => (
+                          <div key={m.id} className="py-3 space-y-1.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="font-semibold text-sm text-slate-900">
+                                {m.subject}
+                              </div>
+                              {m.code && (
+                                <CopyChip
+                                  label={`验证码 ${m.code}`}
+                                  value={m.code}
+                                  onCopied={onToast}
+                                  className="border-emerald-300 bg-emerald-50 text-emerald-700 shrink-0"
+                                />
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                              <span>{m.from} · {m.date}</span>
+                              {m.folder && m.folder !== "INBOX" && (
+                                <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
+                                  {m.folder}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-600 whitespace-pre-wrap break-words bg-slate-50 rounded-lg p-2.5">
+                              {m.body || m.snippet}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                  ))}
+                  )}
                 </div>
               )}
             </ScrollFadeArea>

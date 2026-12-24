@@ -10,7 +10,8 @@ export type MailboxMode =
   | "icloud_url"
   | "remail"
   | "smailr"
-  | "http_json";
+  | "http_json"
+  | "custom_url";
 export type PlanRangeType = "current_month" | "next_30d" | "next_month";
 export type PlanClearScope = "from_today" | "month" | "all";
 
