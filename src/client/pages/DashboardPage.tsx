@@ -237,7 +237,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </span>
           </div>
           <div className="mt-2 text-xs text-slate-500 border-t border-slate-100 pt-2">
-            活跃账号台账：{stats.total_accounts} 个
+            账号列表：{stats.total_accounts} 个
           </div>
         </div>
 
@@ -299,7 +299,24 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   : daysLeft <= item.remind_days
                     ? "bg-amber-100 text-amber-800"
                     : "bg-slate-100 text-slate-700";
-              const summaryText = `${item.account_code} ${item.account_name} | 到期 ${item.expires_at}`;
+              const displayTitle = item.account_name
+                ? `${item.account_code} ${item.account_name}`
+                : `${item.account_code}`;
+              const summaryText = `${displayTitle} | 到期 ${item.expires_at}`;
+              const mbList =
+                item.account_mailboxes && item.account_mailboxes.length > 0
+                  ? item.account_mailboxes
+                  : item.account_email
+                    ? [
+                        {
+                          label: "",
+                          email: item.account_email,
+                          email_type: "",
+                          mailbox_mode: "none" as const,
+                          mailbox_config: "{}",
+                        },
+                      ]
+                    : [];
               return (
                 <div
                   key={item.id}
@@ -311,9 +328,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         <span className="font-mono text-xs font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
                           {item.account_code}
                         </span>
-                        <span className="font-semibold text-sm text-slate-900 truncate">
-                          {item.account_name}
-                        </span>
+                        {item.account_name && (
+                          <span className="font-semibold text-sm text-slate-900 truncate">
+                            {item.account_name}
+                          </span>
+                        )}
                         {item.is_sold === 1 && (
                           <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
                             已售 {formatMoney(item.sale_price, sym)}
@@ -329,6 +348,31 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                           </span>
                         ))}
                       </div>
+                      {mbList.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          {mbList.map((mb, idx) => (
+                            <span
+                              key={mb.id || `${item.id}-mb-${idx}`}
+                              className="inline-flex items-center gap-1 rounded-md bg-slate-50 border border-slate-200/70 px-1.5 py-0.5 text-[11px]"
+                            >
+                              {mb.label && (
+                                <span
+                                  className={`rounded px-1 font-medium ${
+                                    mb.label === "母号"
+                                      ? "bg-emerald-100/80 text-emerald-800"
+                                      : "bg-slate-200/80 text-slate-700"
+                                  }`}
+                                >
+                                  {mb.label}
+                                </span>
+                              )}
+                              <span className="font-mono text-slate-700 break-all">
+                                {mb.email || "(未填邮箱)"}
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       <p className="mt-1 text-xs text-slate-500">
                         到期：<span className="font-mono text-slate-700">{item.expires_at}</span>
                         {item.notes ? ` · ${item.notes}` : ""}
@@ -350,15 +394,24 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap gap-1.5">
                       <CopyChip
-                        label={item.account_name || "名称"}
-                        value={item.account_name || ""}
-                        onCopied={onToast}
-                      />
-                      <CopyChip
                         label={item.account_code || "#编号"}
                         value={item.account_code || ""}
                         onCopied={onToast}
                       />
+                      {item.account_name && (
+                        <CopyChip
+                          label={item.account_name}
+                          value={item.account_name}
+                          onCopied={onToast}
+                        />
+                      )}
+                      {mbList[0]?.email && (
+                        <CopyChip
+                          label={mbList[0].label ? `${mbList[0].label}邮箱` : "邮箱"}
+                          value={mbList[0].email}
+                          onCopied={onToast}
+                        />
+                      )}
                       <CopyChip
                         label="到期时间"
                         value={item.expires_at}

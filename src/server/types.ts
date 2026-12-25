@@ -77,6 +77,7 @@ export interface Cycle {
   account_name?: string;
   account_code?: string;
   account_email?: string;
+  account_mailboxes?: AccountMailbox[];
   planted_at: string; // YYYY-MM-DD HH:mm
   expires_at: string; // YYYY-MM-DD HH:mm
   cycle_mode: CycleMode;

@@ -502,6 +502,56 @@ describe("API Integration (Auth, Accounts, Cycles, Renew, Sell, Finance)", () =>
     expect(qAccJson.accounts[0].code).toBe("#099");
     expect(qAccJson.accounts[0].account_name).toBe("");
     expect(qAccJson.accounts[0].mailboxes.length).toBe(2);
+
+    // GET /api/cycles returns account_mailboxes & supports searching by mailbox label/email
+    const quickCycle = (
+      (await quickCycleRes.json()) as {
+        cycle: { id: number; account_mailboxes: { label: string; email: string }[] };
+      }
+    ).cycle;
+    expect(quickCycle.account_mailboxes.length).toBe(2);
+    expect(quickCycle.account_mailboxes[1].label).toBe("子号1");
+
+    const searchCycleRes = await app.request(
+      `/api/cycles?status=all&q=${encodeURIComponent("quick-s1@example.com")}`,
+      { headers: authedHeaders }
+    );
+    const searchCycleJson = (await searchCycleRes.json()) as {
+      cycles: { id: number; account_mailboxes: { label: string; email: string }[] }[];
+    };
+    expect(searchCycleJson.cycles.length).toBe(1);
+    expect(searchCycleJson.cycles[0].id).toBe(quickCycle.id);
+
+    // PUT /api/cycles/:id can edit linked account mailboxes & optional account_name
+    const editCycleMbRes = await app.request(`/api/cycles/${quickCycle.id}`, {
+      method: "PUT",
+      headers: authedHeaders,
+      body: JSON.stringify({
+        account_name: "快速备注名",
+        mailboxes: [
+          { label: "母号", email: "quick-m@example.com", mailbox_mode: "none" },
+          {
+            label: "子号3",
+            email: "quick-s3@example.com",
+            mailbox_mode: "custom_url",
+            mailbox_config: JSON.stringify({ url: "https://mail.example.com/q3" }),
+          },
+        ],
+      }),
+    });
+    expect(editCycleMbRes.status).toBe(200);
+    const editedCycle = (
+      (await editCycleMbRes.json()) as {
+        cycle: {
+          account_name: string;
+          account_mailboxes: { label: string; email: string; mailbox_mode: string }[];
+        };
+      }
+    ).cycle;
+    expect(editedCycle.account_name).toBe("快速备注名");
+    expect(editedCycle.account_mailboxes.length).toBe(2);
+    expect(editedCycle.account_mailboxes[1].label).toBe("子号3");
+    expect(editedCycle.account_mailboxes[1].email).toBe("quick-s3@example.com");
   });
 });
 

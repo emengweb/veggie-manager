@@ -343,11 +343,24 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
       <div className="space-y-2.5">
         {accounts.length === 0 ? (
           <div className="rounded-2xl bg-white border border-slate-200/80 p-10 text-center text-sm text-slate-400">
-            暂无账号台账，点击右上角「新建账号」或「批量导入」
+            暂无账号，点击右上角「新建账号」或「批量导入」
           </div>
         ) : (
           accounts.map((acc) => {
             const mbList = getAccountMailboxes(acc);
+            const displayTitle = acc.account_name
+              ? `${acc.code} ${acc.account_name}`
+              : acc.code;
+            const mbSummary = mbList
+              .map((m) => (m.label && m.email ? `${m.label}:${m.email}` : m.email || m.label))
+              .filter(Boolean)
+              .join(" / ");
+            const summaryParts = [
+              displayTitle,
+              acc.latest_expires_at ? `到期 ${acc.latest_expires_at}` : "",
+              mbSummary,
+            ].filter(Boolean);
+            const summaryText = summaryParts.join(" | ");
             return (
               <div
                 key={acc.id}
@@ -493,6 +506,11 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                       onCopied={onToast}
                     />
                   )}
+                  <CopyChip
+                    label="摘要"
+                    value={summaryText}
+                    onCopied={onToast}
+                  />
                 </div>
               </div>
             );

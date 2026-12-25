@@ -2,26 +2,52 @@ import React, { useEffect, useState } from "react";
 import {
   DollarSign,
   Edit3,
+  ExternalLink,
+  Mail,
   Plus,
   RefreshCw,
   Search,
   Tag as TagIcon,
   Trash2,
+  UserCog,
 } from "lucide-react";
-import type { Cycle, Tag } from "../../server/types";
+import type { Account, Cycle, MailboxMode, Tag } from "../../server/types";
 import { apiFetch, formatMoney } from "../api";
 import { CopyChip } from "../components/CopyChip";
+import { MAILBOX_MODE_LABELS } from "../components/MailboxListEditor";
 
 interface CyclesPageProps {
   refreshKey: number;
   currencySymbol: string;
+  accounts: Account[];
   tags: Tag[];
   onTagsChanged: () => void;
   onNewCycle: () => void;
   onEditCycle: (cycle: Cycle) => void;
+  onEditAccount: (account: Account) => void;
   onSellCycle: (cycle: Cycle) => void;
   onRenewCycle: (cycle: Cycle) => void;
   onToast: (msg: string) => void;
+}
+
+function getCustomMailboxUrl(mb: {
+  mailbox_mode?: MailboxMode;
+  mailbox_config?: string;
+}): string | null {
+  if (mb.mailbox_mode !== "custom_url") return null;
+  try {
+    const cfg = JSON.parse(mb.mailbox_config || "{}") as { url?: string };
+    const raw = (cfg.url || "").trim();
+    if (!raw) return null;
+    const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)
+      ? raw
+      : `https://${raw}`;
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }
 
 const STATUS_LABELS: Record<string, { text: string; cls: string }> = {
@@ -34,10 +60,12 @@ const STATUS_LABELS: Record<string, { text: string; cls: string }> = {
 export const CyclesPage: React.FC<CyclesPageProps> = ({
   refreshKey,
   currencySymbol,
+  accounts,
   tags,
   onTagsChanged,
   onNewCycle,
   onEditCycle,
+  onEditAccount,
   onSellCycle,
   onRenewCycle,
   onToast,
@@ -145,7 +173,7 @@ export const CyclesPage: React.FC<CyclesPageProps> = ({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && loadCycles()}
-              placeholder="搜索账号名称、#编号、邮箱或备注..."
+              placeholder="搜索 #编号、账号名称、邮箱、标签或备注..."
               className="w-full rounded-xl border border-slate-200 pl-9 pr-3 py-2 text-xs sm:text-sm focus:border-emerald-500 focus:outline-none"
             />
           </div>
@@ -201,21 +229,43 @@ export const CyclesPage: React.FC<CyclesPageProps> = ({
         ) : (
           cycles.map((c) => {
             const st = STATUS_LABELS[c.status] || STATUS_LABELS.active;
-            const summaryText = `${c.account_code} ${c.account_name} | 到期 ${c.expires_at}`;
+            const displayTitle = c.account_name
+              ? `${c.account_code} ${c.account_name}`
+              : `${c.account_code}`;
+            const summaryText = `${displayTitle} | 到期 ${c.expires_at}`;
+            const linkedAccount = accounts.find((a) => a.id === c.account_id);
+            const mbList =
+              c.account_mailboxes && c.account_mailboxes.length > 0
+                ? c.account_mailboxes
+                : linkedAccount?.mailboxes && linkedAccount.mailboxes.length > 0
+                  ? linkedAccount.mailboxes
+                  : c.account_email
+                    ? [
+                        {
+                          label: "",
+                          email: c.account_email,
+                          email_type: linkedAccount?.email_type || "",
+                          mailbox_mode: linkedAccount?.mailbox_mode || ("none" as const),
+                          mailbox_config: linkedAccount?.mailbox_config || "{}",
+                        },
+                      ]
+                    : [];
             return (
               <div
                 key={c.id}
                 className="rounded-2xl bg-white border border-slate-200/80 p-3.5 sm:p-4 shadow-xs space-y-2.5"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-1">
+                  <div className="min-w-0 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-mono text-xs font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
                         {c.account_code}
                       </span>
-                      <span className="font-semibold text-sm text-slate-900">
-                        {c.account_name}
-                      </span>
+                      {c.account_name && (
+                        <span className="font-semibold text-sm text-slate-900">
+                          {c.account_name}
+                        </span>
+                      )}
                       <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${st.cls}`}>
                         {st.text}
                       </span>
@@ -233,6 +283,98 @@ export const CyclesPage: React.FC<CyclesPageProps> = ({
                           {t.name}
                         </span>
                       ))}
+                    </div>
+
+                    {/* Account info & per-mailbox list + edit account entry */}
+                    <div className="rounded-xl bg-slate-50/90 border border-slate-200/70 p-2.5 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                          <span className="font-semibold text-slate-700">
+                            账号信息
+                          </span>
+                          {linkedAccount?.registered_at && (
+                            <span>注册：{linkedAccount.registered_at}</span>
+                          )}
+                          {linkedAccount?.notes && (
+                            <span className="text-slate-600">
+                              账号备注：{linkedAccount.notes}
+                            </span>
+                          )}
+                        </div>
+                        {linkedAccount && (
+                          <button
+                            type="button"
+                            onClick={() => onEditAccount(linkedAccount)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:border-emerald-300 hover:text-emerald-700 transition"
+                          >
+                            <UserCog className="h-3 w-3" />
+                            编辑账号
+                          </button>
+                        )}
+                      </div>
+
+                      {mbList.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {mbList.map((mb, idx) => {
+                            const customUrl = getCustomMailboxUrl(mb);
+                            return (
+                              <div
+                                key={mb.id || `${c.id}-mb-${idx}`}
+                                className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-white border border-slate-200/80 px-2 py-1 text-[11px]"
+                              >
+                                {mb.label && (
+                                  <span
+                                    className={`rounded px-1.5 py-0.2 font-medium ${
+                                      mb.label === "母号"
+                                        ? "bg-emerald-100/80 text-emerald-800"
+                                        : "bg-slate-200/80 text-slate-700"
+                                    }`}
+                                  >
+                                    {mb.label}
+                                  </span>
+                                )}
+                                <span className="font-mono text-slate-800 break-all">
+                                  {mb.email || "(未填邮箱)"}
+                                </span>
+                                {mb.email_type && (
+                                  <span className="rounded bg-slate-100 px-1 text-[10px] text-slate-500">
+                                    {mb.email_type}
+                                  </span>
+                                )}
+                                {mb.mailbox_mode && mb.mailbox_mode !== "none" && (
+                                  <span className="rounded bg-blue-50 px-1 text-[10px] font-medium text-blue-700">
+                                    {MAILBOX_MODE_LABELS[mb.mailbox_mode] || mb.mailbox_mode}
+                                  </span>
+                                )}
+                                {mb.email && (
+                                  <CopyChip
+                                    label="复制"
+                                    value={mb.email}
+                                    onCopied={onToast}
+                                    className="py-0 px-1.5 text-[10px]"
+                                  />
+                                )}
+                                {customUrl && (
+                                  <a
+                                    href={customUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title="打开自定义收件网址"
+                                    className="inline-flex items-center gap-0.5 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 hover:bg-blue-100"
+                                  >
+                                    <Mail className="h-3 w-3" />
+                                    <ExternalLink className="h-2.5 w-2.5" />
+                                  </a>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-slate-400">
+                          暂未配置邮箱，点击右侧「编辑账号」添加
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
@@ -277,15 +419,24 @@ export const CyclesPage: React.FC<CyclesPageProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
                   <div className="flex flex-wrap gap-1.5">
                     <CopyChip
-                      label={c.account_name || "名称"}
-                      value={c.account_name || ""}
-                      onCopied={onToast}
-                    />
-                    <CopyChip
                       label={c.account_code || "#编号"}
                       value={c.account_code || ""}
                       onCopied={onToast}
                     />
+                    {c.account_name && (
+                      <CopyChip
+                        label={c.account_name}
+                        value={c.account_name}
+                        onCopied={onToast}
+                      />
+                    )}
+                    {mbList[0]?.email && (
+                      <CopyChip
+                        label={mbList[0].label ? `${mbList[0].label}邮箱` : "邮箱"}
+                        value={mbList[0].email}
+                        onCopied={onToast}
+                      />
+                    )}
                     <CopyChip
                       label="到期时间"
                       value={c.expires_at}

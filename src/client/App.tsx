@@ -20,6 +20,7 @@ import { AccountsPage } from "./pages/AccountsPage";
 import { FinancePage } from "./pages/FinancePage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { PlantModal } from "./components/PlantModal";
+import { AccountFormModal } from "./components/AccountFormModal";
 import { SellModal } from "./components/SellModal";
 
 type TabId =
@@ -34,7 +35,7 @@ const NAV_ITEMS: { id: TabId; label: string; shortLabel: string; icon: React.Rea
   { id: "dashboard", label: "总览首页", shortLabel: "首页", icon: <LayoutDashboard className="h-5 w-5" /> },
   { id: "calendar", label: "日历与计划", shortLabel: "日历", icon: <Calendar className="h-5 w-5" /> },
   { id: "cycles", label: "菜品周期", shortLabel: "周期", icon: <ListChecks className="h-5 w-5" /> },
-  { id: "accounts", label: "账号台账", shortLabel: "账号", icon: <Users className="h-5 w-5" /> },
+  { id: "accounts", label: "账号列表", shortLabel: "账号", icon: <Users className="h-5 w-5" /> },
   { id: "finance", label: "收支统计", shortLabel: "收支", icon: <BarChart3 className="h-5 w-5" /> },
   { id: "settings", label: "系统设置", shortLabel: "设置", icon: <Settings className="h-5 w-5" /> },
 ];
@@ -55,6 +56,7 @@ export const App: React.FC = () => {
   const [plantInitialDate, setPlantInitialDate] = useState<string | undefined>();
   const [editingCycle, setEditingCycle] = useState<Cycle | null>(null);
   const [sellingCycle, setSellingCycle] = useState<Cycle | null>(null);
+  const [editingAccount, setEditingAccount] = useState<Account | null>(null);
 
   // Toast
   const [toast, setToast] = useState<string | null>(null);
@@ -270,8 +272,10 @@ export const App: React.FC = () => {
             <CyclesPage
               refreshKey={refreshKey}
               currencySymbol={currencySymbol}
+              accounts={accounts}
               tags={tags}
               onTagsChanged={loadSharedData}
+              onEditAccount={setEditingAccount}
               onNewCycle={() => {
                 setEditingCycle(null);
                 setPlantInitialDate(undefined);
@@ -359,6 +363,17 @@ export const App: React.FC = () => {
           currencySymbol={currencySymbol}
           onClose={() => setSellingCycle(null)}
           onSuccess={bumpRefresh}
+          onToast={showToast}
+        />
+      )}
+
+      {/* Account Edit Modal (from CyclesPage or elsewhere) */}
+      {editingAccount && (
+        <AccountFormModal
+          account={editingAccount}
+          nextCode={nextCode}
+          onClose={() => setEditingAccount(null)}
+          onSaved={bumpRefresh}
           onToast={showToast}
         />
       )}

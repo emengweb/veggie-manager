@@ -63,9 +63,28 @@ function attachTagsToCycles(db: Database, cycles: Cycle[], today: string): Cycle
     map.set(row.cycle_id, list);
   }
 
+  const accountIds = Array.from(new Set(cycles.map((c) => c.account_id)));
+  const mbMap = new Map<number, AccountMailbox[]>();
+  if (accountIds.length > 0) {
+    const accPlaceholders = accountIds.map(() => "?").join(",");
+    const mbRows = db
+      .prepare(
+        `SELECT * FROM account_mailboxes
+         WHERE account_id IN (${accPlaceholders})
+         ORDER BY sort_order ASC, id ASC`
+      )
+      .all(...accountIds) as AccountMailbox[];
+    for (const mb of mbRows) {
+      const list = mbMap.get(mb.account_id!) || [];
+      list.push(mb);
+      mbMap.set(mb.account_id!, list);
+    }
+  }
+
   return cycles.map((c) => ({
     ...c,
     tags: map.get(c.id) || [],
+    account_mailboxes: mbMap.get(c.account_id) || [],
     days_left: diffDays(today, c.expires_at.slice(0, 10)),
   }));
 }
@@ -1263,6 +1282,11 @@ export function createApp(db: Database): Hono {
           (r.account_name || "").toLowerCase().includes(q) ||
           (r.account_code || "").toLowerCase().includes(q) ||
           (r.account_email || "").toLowerCase().includes(q) ||
+          (r.account_mailboxes || []).some(
+            (m) =>
+              (m.email || "").toLowerCase().includes(q) ||
+              (m.label || "").toLowerCase().includes(q)
+          ) ||
           (r.notes || "").toLowerCase().includes(q)
       );
     }
@@ -1414,6 +1438,9 @@ export function createApp(db: Database): Hono {
       muted?: boolean | number;
       notes?: string;
       tag_ids?: number[];
+      account_code?: string;
+      account_name?: string;
+      mailboxes?: Partial<AccountMailbox>[];
     };
 
     const mode = body.cycle_mode || existing.cycle_mode;
@@ -1467,6 +1494,35 @@ export function createApp(db: Database): Hono {
 
     if (body.tag_ids !== undefined) {
       syncCycleTags(db, id, body.tag_ids);
+    }
+
+    if (
+      body.account_code !== undefined ||
+      body.account_name !== undefined ||
+      Array.isArray(body.mailboxes)
+    ) {
+      const accRow = db
+        .prepare(`SELECT * FROM accounts WHERE id = ?`)
+        .get(existing.account_id) as Account | null;
+      if (accRow) {
+        const nextCode = body.account_code
+          ? normalizeAccountCode(body.account_code)
+          : accRow.code;
+        const nextName =
+          body.account_name !== undefined
+            ? body.account_name.trim()
+            : accRow.account_name;
+        try {
+          db.prepare(
+            `UPDATE accounts SET code = ?, account_name = ?, updated_at = datetime('now') WHERE id = ?`
+          ).run(nextCode, nextName, accRow.id);
+        } catch {
+          return c.json({ error: `编号 ${nextCode} 已存在` }, 409);
+        }
+        if (Array.isArray(body.mailboxes)) {
+          syncAccountMailboxes(db, accRow.id, body.mailboxes);
+        }
+      }
     }
 
     const updated = db

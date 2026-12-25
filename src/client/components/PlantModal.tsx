@@ -26,6 +26,7 @@ import {
   MailboxDraft,
   MailboxListEditor,
   serializeMailboxDrafts,
+  toMailboxDrafts,
 } from "./MailboxListEditor";
 import { ScrollFadeArea } from "./ScrollFadeArea";
 
@@ -80,11 +81,36 @@ export const PlantModal: React.FC<PlantModalProps> = ({
         ? String(accounts[0].id)
         : ""
   );
-  const [accountCode, setAccountCode] = useState(nextCode);
-  const [accountName, setAccountName] = useState("");
-  const [mailboxes, setMailboxes] = useState<MailboxDraft[]>([
-    createEmptyMailboxDraft(0),
-  ]);
+  const editingAccount = editingCycle
+    ? accounts.find((a) => a.id === editingCycle.account_id)
+    : undefined;
+  const initialEditMailboxes = editingCycle
+    ? editingCycle.account_mailboxes && editingCycle.account_mailboxes.length > 0
+      ? editingCycle.account_mailboxes
+      : editingAccount?.mailboxes && editingAccount.mailboxes.length > 0
+        ? editingAccount.mailboxes
+        : editingCycle.account_email
+          ? [
+              {
+                label: "",
+                email: editingCycle.account_email,
+                email_type: editingAccount?.email_type || "",
+                mailbox_mode: editingAccount?.mailbox_mode || ("none" as const),
+                mailbox_config: editingAccount?.mailbox_config || "{}",
+              },
+            ]
+          : []
+    : [];
+
+  const [accountCode, setAccountCode] = useState(
+    editingCycle ? editingCycle.account_code || editingAccount?.code || nextCode : nextCode
+  );
+  const [accountName, setAccountName] = useState(
+    editingCycle ? editingCycle.account_name ?? editingAccount?.account_name ?? "" : ""
+  );
+  const [mailboxes, setMailboxes] = useState<MailboxDraft[]>(() =>
+    editingCycle ? toMailboxDrafts(initialEditMailboxes) : [createEmptyMailboxDraft(0)]
+  );
 
   const [plantedAt, setPlantedAt] = useState(
     formatLocalDateTimeInput(initialPlanted)
@@ -205,11 +231,14 @@ export const PlantModal: React.FC<PlantModalProps> = ({
       };
 
       if (isEdit && editingCycle) {
+        payload.account_code = accountCode;
+        payload.account_name = accountName;
+        payload.mailboxes = serializeMailboxDrafts(mailboxes);
         await apiFetch(`/api/cycles/${editingCycle.id}`, {
           method: "PUT",
           body: JSON.stringify(payload),
         });
-        onToast("周期记录已更新");
+        onToast("周期与账号邮箱信息已更新");
       } else {
         if (useExistingAccount && accountId) {
           payload.account_id = Number(accountId);
@@ -340,6 +369,45 @@ export const PlantModal: React.FC<PlantModalProps> = ({
                   />
                 </div>
               )}
+            </div>
+          )}
+
+          {isEdit && (
+            <div className="rounded-xl bg-slate-50 p-3 space-y-3">
+              <div className="text-xs font-semibold text-slate-700">
+                关联账号与邮箱信息
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    编号（#开头）
+                  </label>
+                  <input
+                    type="text"
+                    value={accountCode}
+                    onChange={(e) => setAccountCode(e.target.value)}
+                    placeholder="#001"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    账号名称（可选）
+                  </label>
+                  <input
+                    type="text"
+                    value={accountName}
+                    onChange={(e) => setAccountName(e.target.value)}
+                    placeholder="留空则按编号显示"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+              <MailboxListEditor
+                value={mailboxes}
+                onChange={setMailboxes}
+                onToast={onToast}
+              />
             </div>
           )}
 
