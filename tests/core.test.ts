@@ -380,6 +380,128 @@ describe("API Integration (Auth, Accounts, Cycles, Renew, Sell, Finance)", () =>
       headers: authedHeaders,
     });
     expect(qlDelRes.status).toBe(200);
+
+    // Optional account_name + multiple per-email mailbox configs
+    const multiAccRes = await app.request("/api/accounts", {
+      method: "POST",
+      headers: authedHeaders,
+      body: JSON.stringify({
+        code: "#088",
+        account_name: "",
+        mailboxes: [
+          {
+            label: "母号",
+            email: "mother@example.com",
+            email_type: "Outlook",
+            mailbox_mode: "custom_url",
+            mailbox_config: JSON.stringify({ url: "https://mail.example.com/mother" }),
+          },
+          {
+            label: "子号1",
+            email: "sub1@example.com",
+            email_type: "CFWorker",
+            mailbox_mode: "cfworker",
+            mailbox_config: JSON.stringify({ base_url: "https://cf.example.com", token: "tok1" }),
+          },
+        ],
+      }),
+    });
+    expect(multiAccRes.status).toBe(201);
+    const multiAcc = (
+      (await multiAccRes.json()) as {
+        account: {
+          id: number;
+          code: string;
+          account_name: string;
+          email: string;
+          mailboxes: { id: number; label: string; email: string; mailbox_mode: string }[];
+        };
+      }
+    ).account;
+    expect(multiAcc.code).toBe("#088");
+    expect(multiAcc.account_name).toBe("");
+    expect(multiAcc.email).toBe("mother@example.com");
+    expect(multiAcc.mailboxes.length).toBe(2);
+    expect(multiAcc.mailboxes[0].label).toBe("母号");
+    expect(multiAcc.mailboxes[1].label).toBe("子号1");
+    expect(multiAcc.mailboxes[1].mailbox_mode).toBe("cfworker");
+
+    // Search by sub-mailbox label & email
+    const searchSubRes = await app.request(
+      `/api/accounts?q=${encodeURIComponent("子号1")}`,
+      { headers: authedHeaders }
+    );
+    const searchSubJson = (await searchSubRes.json()) as {
+      accounts: { id: number; mailboxes: { email: string }[] }[];
+    };
+    expect(searchSubJson.accounts.length).toBe(1);
+    expect(searchSubJson.accounts[0].id).toBe(multiAcc.id);
+
+    // Update mailboxes on existing account
+    const updMultiRes = await app.request(`/api/accounts/${multiAcc.id}`, {
+      method: "PUT",
+      headers: authedHeaders,
+      body: JSON.stringify({
+        code: "#088",
+        account_name: "",
+        mailboxes: [
+          {
+            label: "母号",
+            email: "mother@example.com",
+            mailbox_mode: "custom_url",
+            mailbox_config: JSON.stringify({ url: "https://mail.example.com/mother" }),
+          },
+          {
+            label: "子号2",
+            email: "sub2@example.com",
+            mailbox_mode: "remail",
+            mailbox_config: JSON.stringify({ service_token: "st-2" }),
+          },
+        ],
+      }),
+    });
+    expect(updMultiRes.status).toBe(200);
+    const updMulti = (
+      (await updMultiRes.json()) as {
+        account: { mailboxes: { label: string; email: string; mailbox_mode: string }[] };
+      }
+    ).account;
+    expect(updMulti.mailboxes.length).toBe(2);
+    expect(updMulti.mailboxes[1].label).toBe("子号2");
+    expect(updMulti.mailboxes[1].mailbox_mode).toBe("remail");
+
+    // Quick-create account inside POST /api/cycles with empty account_name & multiple mailboxes
+    const quickCycleRes = await app.request("/api/cycles", {
+      method: "POST",
+      headers: authedHeaders,
+      body: JSON.stringify({
+        account_code: "#099",
+        account_name: "",
+        mailboxes: [
+          { label: "母号", email: "quick-m@example.com", mailbox_mode: "none" },
+          {
+            label: "子号1",
+            email: "quick-s1@example.com",
+            mailbox_mode: "custom_url",
+            mailbox_config: JSON.stringify({ url: "https://mail.example.com/q1" }),
+          },
+        ],
+        planted_at: "2026-12-22 10:00",
+        cost: 20,
+      }),
+    });
+    expect(quickCycleRes.status).toBe(201);
+    const qAccRes = await app.request(
+      `/api/accounts?q=${encodeURIComponent("quick-s1@example.com")}`,
+      { headers: authedHeaders }
+    );
+    const qAccJson = (await qAccRes.json()) as {
+      accounts: { code: string; account_name: string; mailboxes: { label: string }[] }[];
+    };
+    expect(qAccJson.accounts.length).toBe(1);
+    expect(qAccJson.accounts[0].code).toBe("#099");
+    expect(qAccJson.accounts[0].account_name).toBe("");
+    expect(qAccJson.accounts[0].mailboxes.length).toBe(2);
   });
 });
 

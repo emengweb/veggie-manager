@@ -32,7 +32,7 @@ import {
   sendWebhookNotification,
 } from "./notifications";
 import { fetchAccountMessages, parseMailboxCredentialLine } from "./mail";
-import type { Account, Cycle, CycleMode, PlanClearScope, PlanRangeType, QuickLink, Tag } from "./types";
+import type { Account, AccountMailbox, Cycle, CycleMode, MailboxMode, PlanClearScope, PlanRangeType, QuickLink, Tag } from "./types";
 
 const SESSION_COOKIE = "vm_session";
 const SESSION_DAYS = 30;
@@ -81,6 +81,82 @@ function syncCycleTags(db: Database, cycleId: number, tagIds?: number[]) {
       insert.run(cycleId, tid);
     }
   }
+}
+
+function attachMailboxesToAccounts(db: Database, accounts: Account[]): Account[] {
+  if (accounts.length === 0) return [];
+  const ids = accounts.map((a) => a.id);
+  const placeholders = ids.map(() => "?").join(",");
+  const rows = db
+    .prepare(
+      `SELECT * FROM account_mailboxes
+       WHERE account_id IN (${placeholders})
+       ORDER BY sort_order ASC, id ASC`
+    )
+    .all(...ids) as AccountMailbox[];
+
+  const map = new Map<number, AccountMailbox[]>();
+  for (const r of rows) {
+    const list = map.get(r.account_id!) || [];
+    list.push(r);
+    map.set(r.account_id!, list);
+  }
+  return accounts.map((a) => ({
+    ...a,
+    mailboxes: map.get(a.id) || [],
+  }));
+}
+
+function syncAccountMailboxes(
+  db: Database,
+  accountId: number,
+  mailboxes: Partial<AccountMailbox>[]
+) {
+  const cleaned = mailboxes
+    .map((m, idx) => ({
+      label: (m.label || "").trim(),
+      email: (m.email || "").trim(),
+      email_type: (m.email_type || "").trim(),
+      mailbox_mode: (m.mailbox_mode || "none") as MailboxMode,
+      mailbox_config:
+        typeof m.mailbox_config === "string"
+          ? m.mailbox_config
+          : JSON.stringify(m.mailbox_config || {}),
+      sort_order: Number.isFinite(Number(m.sort_order)) ? Number(m.sort_order) : idx,
+    }))
+    .filter((m) => m.email || m.mailbox_mode !== "none" || m.label);
+
+  const tx = db.transaction(() => {
+    db.prepare(`DELETE FROM account_mailboxes WHERE account_id = ?`).run(accountId);
+    const ins = db.prepare(
+      `INSERT INTO account_mailboxes (account_id, label, email, email_type, mailbox_mode, mailbox_config, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const m of cleaned) {
+      ins.run(
+        accountId,
+        m.label,
+        m.email,
+        m.email_type,
+        m.mailbox_mode,
+        m.mailbox_config,
+        m.sort_order
+      );
+    }
+    const primary = cleaned[0];
+    db.prepare(
+      `UPDATE accounts
+       SET email = ?, email_type = ?, mailbox_mode = ?, mailbox_config = ?, updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(
+      primary?.email || "",
+      primary?.email_type || "",
+      primary?.mailbox_mode || "none",
+      primary?.mailbox_config || "{}",
+      accountId
+    );
+  });
+  tx();
 }
 
 
@@ -813,15 +889,22 @@ export function createApp(db: Database): Hono {
       )
       .all() as Account[];
 
+    const withMailboxes = attachMailboxesToAccounts(db, rows);
+
     const filtered = q
-      ? rows.filter(
+      ? withMailboxes.filter(
           (r) =>
             r.account_name.toLowerCase().includes(q) ||
             r.code.toLowerCase().includes(q) ||
             r.email.toLowerCase().includes(q) ||
-            r.notes.toLowerCase().includes(q)
+            r.notes.toLowerCase().includes(q) ||
+            (r.mailboxes || []).some(
+              (m) =>
+                m.email.toLowerCase().includes(q) ||
+                m.label.toLowerCase().includes(q)
+            )
         )
-      : rows;
+      : withMailboxes;
 
     return c.json({
       accounts: filtered,
@@ -830,11 +913,10 @@ export function createApp(db: Database): Hono {
   });
 
   app.post("/api/accounts", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as Partial<Account>;
+    const body = (await c.req.json().catch(() => ({}))) as Partial<Account> & {
+      mailboxes?: Partial<AccountMailbox>[];
+    };
     const accountName = (body.account_name || "").trim();
-    if (!accountName) {
-      return c.json({ error: "账号名称不能为空" }, 400);
-    }
     const code = body.code
       ? normalizeAccountCode(body.code)
       : generateNextAccountCode(db);
@@ -861,10 +943,30 @@ export function createApp(db: Database): Hono {
             ? body.mailbox_config
             : JSON.stringify(body.mailbox_config || {})
         );
+      const accountId = Number(info.lastInsertRowid);
+      if (Array.isArray(body.mailboxes)) {
+        syncAccountMailboxes(db, accountId, body.mailboxes);
+      } else if ((body.email || "").trim() || (body.mailbox_mode && body.mailbox_mode !== "none")) {
+        syncAccountMailboxes(db, accountId, [
+          {
+            label: "母号",
+            email: (body.email || "").trim(),
+            email_type: (body.email_type || "").trim(),
+            mailbox_mode: (body.mailbox_mode || "none") as MailboxMode,
+            mailbox_config:
+              typeof body.mailbox_config === "string"
+                ? body.mailbox_config
+                : JSON.stringify(body.mailbox_config || {}),
+          },
+        ]);
+      }
       const account = db
         .prepare(`SELECT * FROM accounts WHERE id = ?`)
-        .get(info.lastInsertRowid) as Account;
-      return c.json({ account }, 201);
+        .get(accountId) as Account;
+      return c.json(
+        { account: attachMailboxesToAccounts(db, [account])[0] },
+        201
+      );
     } catch (err) {
       return c.json(
         {
@@ -885,13 +987,14 @@ export function createApp(db: Database): Hono {
       .get(id) as Account | null;
     if (!existing) return c.json({ error: "账号不存在" }, 404);
 
-    const body = (await c.req.json().catch(() => ({}))) as Partial<Account>;
+    const body = (await c.req.json().catch(() => ({}))) as Partial<Account> & {
+      mailboxes?: Partial<AccountMailbox>[];
+    };
     const code = body.code ? normalizeAccountCode(body.code) : existing.code;
     const accountName =
       body.account_name !== undefined
         ? body.account_name.trim()
         : existing.account_name;
-    if (!accountName) return c.json({ error: "账号名称不能为空" }, 400);
 
     const registeredAt =
       body.registered_at !== undefined
@@ -924,10 +1027,13 @@ export function createApp(db: Database): Hono {
           : existing.mailbox_config,
         id
       );
+      if (Array.isArray(body.mailboxes)) {
+        syncAccountMailboxes(db, id, body.mailboxes);
+      }
       const updated = db
         .prepare(`SELECT * FROM accounts WHERE id = ?`)
         .get(id) as Account;
-      return c.json({ account: updated });
+      return c.json({ account: attachMailboxesToAccounts(db, [updated])[0] });
     } catch {
       return c.json({ error: `编号 ${code} 冲突或更新失败` }, 409);
     }
@@ -997,9 +1103,21 @@ export function createApp(db: Database): Hono {
           item.email_type,
           item.notes
         );
+        const accId = Number(info.lastInsertRowid);
+        if (item.email) {
+          syncAccountMailboxes(db, accId, [
+            {
+              label: "母号",
+              email: item.email,
+              email_type: item.email_type,
+              mailbox_mode: "none",
+              mailbox_config: "{}",
+            },
+          ]);
+        }
         const acc = db
           .prepare(`SELECT * FROM accounts WHERE id = ?`)
-          .get(info.lastInsertRowid) as Account;
+          .get(accId) as Account;
         created.push(acc);
       } catch (err) {
         errors.push({
@@ -1025,28 +1143,69 @@ export function createApp(db: Database): Hono {
     return c.json({ parsed });
   });
 
-  // Read-only mailbox viewer for an account
+  // Read-only mailbox viewer for an account (supports per-email ?mailbox_id=)
   app.get("/api/accounts/:id/messages", async (c) => {
     const id = Number(c.req.param("id"));
     const account = db
       .prepare(`SELECT * FROM accounts WHERE id = ?`)
       .get(id) as Account | null;
     if (!account) return c.json({ error: "账号不存在" }, 404);
-    if (account.mailbox_mode === "none") {
+
+    const mailboxIdParam = c.req.query("mailbox_id")
+      ? Number(c.req.query("mailbox_id"))
+      : null;
+    let targetMailbox: AccountMailbox | null = null;
+    if (mailboxIdParam) {
+      targetMailbox = db
+        .prepare(
+          `SELECT * FROM account_mailboxes WHERE id = ? AND account_id = ?`
+        )
+        .get(mailboxIdParam, id) as AccountMailbox | null;
+      if (!targetMailbox) {
+        return c.json({ error: "指定邮箱不存在" }, 404);
+      }
+    } else {
+      targetMailbox = db
+        .prepare(
+          `SELECT * FROM account_mailboxes
+           WHERE account_id = ? AND mailbox_mode != 'none'
+           ORDER BY sort_order ASC, id ASC LIMIT 1`
+        )
+        .get(id) as AccountMailbox | null;
+    }
+
+    const effectiveAccount: Account = targetMailbox
+      ? {
+          ...account,
+          email: targetMailbox.email || account.email,
+          mailbox_mode: targetMailbox.mailbox_mode,
+          mailbox_config: targetMailbox.mailbox_config,
+        }
+      : account;
+
+    if (effectiveAccount.mailbox_mode === "none") {
       return c.json({
         configured: false,
         messages: [],
-        message: "该账号尚未配置只读收件箱",
+        message: "该邮箱尚未配置只读收件箱",
       });
     }
     try {
       const limit = Math.min(50, Math.max(1, Number(c.req.query("limit")) || 20));
-      const messages = await fetchAccountMessages(account, {
+      const messages = await fetchAccountMessages(effectiveAccount, {
         limit,
         onConfigUpdate: (updatedCfg) => {
-          db.prepare(
-            `UPDATE accounts SET mailbox_config = ?, updated_at = datetime('now') WHERE id = ?`
-          ).run(JSON.stringify(updatedCfg), id);
+          const serialized = JSON.stringify(updatedCfg);
+          if (targetMailbox?.id) {
+            db.prepare(
+              `UPDATE account_mailboxes SET mailbox_config = ?, updated_at = datetime('now') WHERE id = ?`
+            ).run(serialized, targetMailbox.id);
+          }
+          if (!targetMailbox || targetMailbox.sort_order === 0) {
+            db.prepare(
+              `UPDATE accounts SET mailbox_config = ?, updated_at = datetime('now') WHERE id = ?`
+            ).run(serialized, id);
+          }
         },
       });
       return c.json({ configured: true, messages });
@@ -1121,6 +1280,7 @@ export function createApp(db: Database): Hono {
       account_code?: string;
       email?: string;
       email_type?: string;
+      mailboxes?: Partial<AccountMailbox>[];
       planted_at?: string;
       expires_at?: string;
       cycle_mode?: CycleMode;
@@ -1136,9 +1296,6 @@ export function createApp(db: Database): Hono {
     let accountId = body.account_id ? Number(body.account_id) : 0;
     if (!accountId) {
       const accountName = (body.account_name || "").trim();
-      if (!accountName) {
-        return c.json({ error: "请选择已有账号或填写新账号名称" }, 400);
-      }
       const code = body.account_code
         ? normalizeAccountCode(body.account_code)
         : generateNextAccountCode(db);
@@ -1156,6 +1313,19 @@ export function createApp(db: Database): Hono {
             now.dateTime
           );
         accountId = Number(info.lastInsertRowid);
+        if (Array.isArray(body.mailboxes) && body.mailboxes.length > 0) {
+          syncAccountMailboxes(db, accountId, body.mailboxes);
+        } else if ((body.email || "").trim()) {
+          syncAccountMailboxes(db, accountId, [
+            {
+              label: "母号",
+              email: (body.email || "").trim(),
+              email_type: (body.email_type || "").trim(),
+              mailbox_mode: "none",
+              mailbox_config: "{}",
+            },
+          ]);
+        }
       } catch {
         return c.json({ error: `编号 ${code} 已存在` }, 409);
       }

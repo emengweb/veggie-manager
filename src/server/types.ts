@@ -40,17 +40,31 @@ export interface QuickLink {
   updated_at: string;
 }
 
+export interface AccountMailbox {
+  id?: number;
+  account_id?: number;
+  label: string; // e.g. 母号, 子号1, 子号2, 子号3, 子号4, or custom
+  email: string;
+  email_type: string;
+  mailbox_mode: MailboxMode;
+  mailbox_config: string; // JSON string
+  sort_order?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface Account {
   id: number;
   code: string; // e.g. #001
-  account_name: string; // Primary display field
+  account_name: string; // Optional display name
   email: string;
   email_type: string;
   registered_at: string | null; // YYYY-MM-DD HH:mm
   status: string; // active | archived
   notes: string;
   mailbox_mode: MailboxMode;
-  mailbox_config: string; // JSON string (provider-specific read-only config)
+  mailbox_config: string; // JSON string (primary mailbox mirror)
+  mailboxes?: AccountMailbox[];
   created_at: string;
   updated_at: string;
   active_cycle_count?: number;

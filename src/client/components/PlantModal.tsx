@@ -21,6 +21,12 @@ import {
   fromDateTimeInput,
   nowDateTimeMinute,
 } from "../api";
+import {
+  createEmptyMailboxDraft,
+  MailboxDraft,
+  MailboxListEditor,
+  serializeMailboxDrafts,
+} from "./MailboxListEditor";
 import { ScrollFadeArea } from "./ScrollFadeArea";
 
 const TAG_COLOR_PRESETS = [
@@ -65,9 +71,8 @@ export const PlantModal: React.FC<PlantModalProps> = ({
       ? `${initialDate} ${defaultNow.slice(11, 16)}`
       : defaultNow;
 
-  const [useExistingAccount, setUseExistingAccount] = useState(
-    isEdit || accounts.length > 0
-  );
+  // 新建种菜默认选中左侧「快速新建账号」tab
+  const [useExistingAccount, setUseExistingAccount] = useState(isEdit);
   const [accountId, setAccountId] = useState<string>(
     editingCycle
       ? String(editingCycle.account_id)
@@ -75,10 +80,11 @@ export const PlantModal: React.FC<PlantModalProps> = ({
         ? String(accounts[0].id)
         : ""
   );
-  const [accountName, setAccountName] = useState("");
   const [accountCode, setAccountCode] = useState(nextCode);
-  const [email, setEmail] = useState("");
-  const [emailType, setEmailType] = useState("");
+  const [accountName, setAccountName] = useState("");
+  const [mailboxes, setMailboxes] = useState<MailboxDraft[]>([
+    createEmptyMailboxDraft(0),
+  ]);
 
   const [plantedAt, setPlantedAt] = useState(
     formatLocalDateTimeInput(initialPlanted)
@@ -208,10 +214,9 @@ export const PlantModal: React.FC<PlantModalProps> = ({
         if (useExistingAccount && accountId) {
           payload.account_id = Number(accountId);
         } else {
-          payload.account_name = accountName;
           payload.account_code = accountCode;
-          payload.email = email;
-          payload.email_type = emailType;
+          payload.account_name = accountName;
+          payload.mailboxes = serializeMailboxDrafts(mailboxes);
         }
         await apiFetch("/api/cycles", {
           method: "POST",
@@ -261,6 +266,17 @@ export const PlantModal: React.FC<PlantModalProps> = ({
               <div className="flex gap-2">
                 <button
                   type="button"
+                  onClick={() => setUseExistingAccount(false)}
+                  className={`flex-1 rounded-lg py-1.5 text-xs font-medium transition ${
+                    !useExistingAccount
+                      ? "bg-emerald-600 text-white"
+                      : "bg-white text-slate-600 border border-slate-200"
+                  }`}
+                >
+                  快速新建账号
+                </button>
+                <button
+                  type="button"
                   onClick={() => setUseExistingAccount(true)}
                   disabled={accounts.length === 0}
                   className={`flex-1 rounded-lg py-1.5 text-xs font-medium transition ${
@@ -270,17 +286,6 @@ export const PlantModal: React.FC<PlantModalProps> = ({
                   }`}
                 >
                   选择已有账号
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setUseExistingAccount(false)}
-                  className={`flex-1 rounded-lg py-1.5 text-xs font-medium transition ${
-                    !useExistingAccount
-                      ? "bg-emerald-600 text-white"
-                      : "bg-white text-slate-600 border border-slate-200"
-                  }`}
-                >
-                  快速新建账号
                 </button>
               </div>
 
@@ -293,62 +298,46 @@ export const PlantModal: React.FC<PlantModalProps> = ({
                 >
                   {accounts.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.code} · {a.account_name}{" "}
-                      {a.email ? `(${a.email})` : ""}
+                      {a.code}
+                      {a.account_name ? ` · ${a.account_name}` : ""}
+                      {a.email ? ` (${a.email})` : ""}
                     </option>
                   ))}
                 </select>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      账号名称 *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={accountName}
-                      onChange={(e) => setAccountName(e.target.value)}
-                      placeholder="例如 Team-主力01"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                    />
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        编号（#开头）
+                      </label>
+                      <input
+                        type="text"
+                        value={accountCode}
+                        onChange={(e) => setAccountCode(e.target.value)}
+                        placeholder="#001"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        账号名称（可选）
+                      </label>
+                      <input
+                        type="text"
+                        value={accountName}
+                        onChange={(e) => setAccountName(e.target.value)}
+                        placeholder="留空则按编号显示"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      编号（#开头）
-                    </label>
-                    <input
-                      type="text"
-                      value={accountCode}
-                      onChange={(e) => setAccountCode(e.target.value)}
-                      placeholder="#001"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      邮箱（可选）
-                    </label>
-                    <input
-                      type="text"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="user@example.com"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      邮箱类型（可选）
-                    </label>
-                    <input
-                      type="text"
-                      value={emailType}
-                      onChange={(e) => setEmailType(e.target.value)}
-                      placeholder="Outlook / 自建 / Gmail"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                    />
-                  </div>
+
+                  <MailboxListEditor
+                    value={mailboxes}
+                    onChange={setMailboxes}
+                    onToast={onToast}
+                  />
                 </div>
               )}
             </div>

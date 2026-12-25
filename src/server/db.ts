@@ -166,6 +166,31 @@ export function createDatabase(dbPath: string): Database {
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS account_mailboxes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER NOT NULL,
+      label TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
+      email_type TEXT NOT NULL DEFAULT '',
+      mailbox_mode TEXT NOT NULL DEFAULT 'none',
+      mailbox_config TEXT NOT NULL DEFAULT '{}',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_account_mailboxes_account_id ON account_mailboxes(account_id);
+  `);
+
+  // Migrate legacy single-email accounts into account_mailboxes if not yet migrated
+  db.exec(`
+    INSERT INTO account_mailboxes (account_id, label, email, email_type, mailbox_mode, mailbox_config, sort_order)
+    SELECT a.id, '母号', a.email, a.email_type, a.mailbox_mode, a.mailbox_config, 0
+    FROM accounts a
+    WHERE (a.email != '' OR a.mailbox_mode != 'none')
+      AND NOT EXISTS (SELECT 1 FROM account_mailboxes m WHERE m.account_id = a.id);
   `);
 
   seedInitialData(db);
